@@ -1,0 +1,364 @@
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from fastapi import HTTPException, status
+from sqlalchemy import desc, func, select
+from sqlalchemy.orm import Session
+
+from app.core.config import Settings
+from app.core.security import utcnow
+from app.models.atomic_memory import AtomicMemory
+from app.models.atomic_memory_version import AtomicMemoryVersion
+from app.models.chat_turn import ChatTurn
+from app.models.manual_selection import ManualSelection
+from app.models.memory_embedding import MemoryEmbedding
+from app.models.memory_evidence import MemoryEvidence
+from app.models.thread import MemoryThread
+from app.models.thread_summary import ThreadSummary
+from app.schemas.memory import MemorySearchRequest
+from app.services.embeddings.sentence_transformer import EmbeddingService
+from app.services.llm.gemini import GeminiClient
+
+ALLOWED_MEMORY_TYPES = {
+    "preference",
+    "identity",
+    "project_context",
+    "architecture",
+    "file_structure",
+    "api_contract",
+    "database_schema",
+    "workflow",
+    "constraint",
+    "tooling",
+    "coding_convention",
+    "domain_fact",
+    "task_state",
+}
+
+ALLOWED_SOURCE_TYPES = {"manual", "chat_extracted", "merged", "updated"}
+
+
+@dataclass
+class MemoryCandidate:
+    memory_type: str
+    title: str
+    canonical_text: str
+    embedding_text: str
+    structured_payload_json: dict[str, Any] | None
+    normalized_text: str
+    confidence: float
+    source_type: str
+    importance_score: float
+    subtype: str | None = None
+
+
+class MemoryService:
+    def __init__(self, db: Session, settings: Settings):
+        self.db = db
+        self.settings = settings
+        self.embeddings = EmbeddingService(settings)
+        self.llm = GeminiClient(settings)
+
+    def get_latest_summary(self, thread_id: UUID) -> ThreadSummary | None:
+        return self.db.scalar(
+            select(ThreadSummary).where(ThreadSummary.thread_id == thread_id).order_by(desc(ThreadSummary.version))
+        )
+
+    def update_thread_summary(self, thread: MemoryThread) -> ThreadSummary:
+        thread = self.db.scalar(select(MemoryThread).where(MemoryThread.id == thread.id).with_for_update()) or thread
+        latest_summary = self.get_latest_summary(thread.id)
+        turn_count = self.db.scalar(select(func.count()).select_from(ChatTurn).where(ChatTurn.thread_id == thread.id)) or 0
+        prompt = (
+            "You maintain a rolling thread summary for memory grounding. "
+            "Return strict JSON with keys summary_text and based_on_turn_cursor."
+        )
+        context = {
+            "thread_title": thread.title,
+            "existing_summary": latest_summary.summary_text if latest_summary else "",
+            "turn_count": turn_count,
+        }
+        summary_text = context["existing_summary"]
+        based_on_turn_cursor = None
+        try:
+            response = self.llm.generate(prompt, f"Context: {context}", temperature=0.2)
+            if isinstance(response.json_data, dict):
+                summary_text = str(response.json_data.get("summary_text", summary_text)).strip() or summary_text
+                based_on_turn_cursor = response.json_data.get("based_on_turn_cursor")
+            else:
+                summary_text = response.raw_text.strip() or summary_text
+        except Exception:
+            summary_text = summary_text or thread.description or thread.title
+        if not summary_text:
+            summary_text = thread.description or thread.title
+
+        if latest_summary is None:
+            summary = ThreadSummary(thread_id=thread.id, summary_text=summary_text, version=1, based_on_turn_cursor=based_on_turn_cursor)
+            self.db.add(summary)
+        else:
+            summary = ThreadSummary(
+                thread_id=thread.id,
+                summary_text=summary_text,
+                version=latest_summary.version + 1,
+                based_on_turn_cursor=based_on_turn_cursor,
+            )
+            self.db.add(summary)
+        self.db.commit()
+        self.db.refresh(summary)
+        return summary
+
+    def extract_candidates(self, thread_id: UUID, selected_text: str) -> list[MemoryCandidate]:
+        thread = self.db.get(MemoryThread, thread_id)
+        if thread is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Thread not found")
+        summary = self.get_latest_summary(thread_id)
+        system_prompt = (
+            "You extract atomic memories from selected text using the thread summary as grounding. "
+            "Return strict JSON array of candidates. Each item must include memory_type, title, canonical_text, "
+            "embedding_text, structured_payload_json, normalized_text, confidence, source_type, importance_score, subtype."
+        )
+        user_prompt = f"Thread summary: {summary.summary_text if summary else ''}\nSelected text: {selected_text}"
+        payload = []
+        try:
+            response = self.llm.generate(system_prompt, user_prompt, temperature=0.2)
+            payload = response.json_data if isinstance(response.json_data, list) else []
+        except Exception:
+            payload = []
+        candidates: list[MemoryCandidate] = []
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            candidates.append(
+                MemoryCandidate(
+                    memory_type=str(item.get("memory_type", "domain_fact"))
+                    if str(item.get("memory_type", "domain_fact")) in ALLOWED_MEMORY_TYPES
+                    else "domain_fact",
+                    title=str(item.get("title", "Memory")).strip()[:255],
+                    canonical_text=str(item.get("canonical_text", selected_text)).strip(),
+                    embedding_text=str(item.get("embedding_text", item.get("canonical_text", selected_text))).strip(),
+                    structured_payload_json=item.get("structured_payload_json"),
+                    normalized_text=str(item.get("normalized_text", selected_text)).strip().lower(),
+                    confidence=max(0.0, min(1.0, float(item.get("confidence", 0.8)))),
+                    source_type=str(item.get("source_type", "manual"))
+                    if str(item.get("source_type", "manual")) in ALLOWED_SOURCE_TYPES
+                    else "manual",
+                    importance_score=max(0.0, min(1.0, float(item.get("importance_score", 0.5)))),
+                    subtype=item.get("subtype"),
+                )
+            )
+        if not candidates:
+            candidates.append(
+                MemoryCandidate(
+                    memory_type="domain_fact",
+                    title="Selected memory",
+                    canonical_text=selected_text.strip(),
+                    embedding_text=selected_text.strip(),
+                    structured_payload_json=None,
+                    normalized_text=selected_text.strip().lower(),
+                    confidence=0.6,
+                    source_type="manual",
+                    importance_score=0.5,
+                )
+            )
+        return candidates
+
+    def compare_and_store(self, thread_id: UUID, user_id: UUID, source_selection_id: UUID | None, candidates: list[MemoryCandidate]) -> list[AtomicMemory]:
+        self.db.scalar(select(MemoryThread).where(MemoryThread.id == thread_id).with_for_update())
+        stored: list[AtomicMemory] = []
+        for candidate in candidates:
+            vector: list[float] | None = None
+            exact_match = self.db.scalar(
+                select(AtomicMemory)
+                .where(AtomicMemory.thread_id == thread_id)
+                .where(AtomicMemory.status == "active")
+                .where(AtomicMemory.normalized_text == candidate.normalized_text)
+            )
+            if exact_match is not None:
+                decision = "duplicate"
+                similar_memories = [exact_match]
+            else:
+                vector = self.embeddings.encode([candidate.embedding_text])[0]
+                similar_memories = self.find_similar_memories(thread_id, candidate.embedding_text)
+                decision = self.decide_candidate(candidate, similar_memories)
+            if decision in {"duplicate", "ignore"}:
+                continue
+            if vector is None:
+                vector = self.embeddings.encode([candidate.embedding_text])[0]
+            memory = self._upsert_memory(thread_id, user_id, candidate, vector, source_selection_id, similar_memories, decision)
+            stored.append(memory)
+        return stored
+
+    def find_similar_memories(self, thread_id: UUID, query: str, limit: int = 5) -> list[AtomicMemory]:
+        vector = self.embeddings.encode([query])[0]
+        distance = MemoryEmbedding.vector.cosine_distance(vector)
+        stmt = (
+            select(AtomicMemory)
+            .join(MemoryEmbedding, MemoryEmbedding.memory_id == AtomicMemory.id)
+            .where(AtomicMemory.thread_id == thread_id)
+            .where(AtomicMemory.status == "active")
+            .order_by(distance)
+            .limit(limit)
+        )
+        return self.db.scalars(stmt).all()
+
+    def decide_candidate(self, candidate: MemoryCandidate, existing: list[AtomicMemory]) -> str:
+        system_prompt = (
+            "You classify a candidate atomic memory against existing memories. "
+            "Return strict JSON with key decision. Allowed values: new_memory, duplicate, update_existing, merge, contradiction, ignore."
+        )
+        user_prompt = {
+            "candidate": candidate.__dict__,
+            "existing_memories": [
+                {
+                    "id": str(memory.id),
+                    "memory_type": memory.memory_type,
+                    "title": memory.title,
+                    "canonical_text": memory.canonical_text,
+                    "normalized_text": memory.normalized_text,
+                }
+                for memory in existing
+            ],
+        }
+        try:
+            response = self.llm.generate(system_prompt, json.dumps(user_prompt, ensure_ascii=False), temperature=0.1)
+            if isinstance(response.json_data, dict):
+                decision = str(response.json_data.get("decision", "new_memory")).strip().lower()
+                if decision in {"new_memory", "duplicate", "update_existing", "merge", "contradiction", "ignore"}:
+                    return decision
+        except Exception:
+            return "new_memory"
+        return "new_memory"
+
+    def _upsert_memory(
+        self,
+        thread_id: UUID,
+        user_id: UUID,
+        candidate: MemoryCandidate,
+        vector: list[float],
+        source_selection_id: UUID | None,
+        existing: list[AtomicMemory],
+        decision: str,
+    ) -> AtomicMemory:
+        existing_memory = existing[0] if existing else None
+        now = utcnow()
+        if decision == "update_existing" and existing_memory is not None:
+            existing_memory.canonical_text = candidate.canonical_text
+            existing_memory.embedding_text = candidate.embedding_text
+            existing_memory.structured_payload_json = candidate.structured_payload_json
+            existing_memory.normalized_text = candidate.normalized_text
+            existing_memory.confidence = candidate.confidence
+            existing_memory.last_updated_at = now
+            existing_memory.current_version += 1
+            version = AtomicMemoryVersion(
+                memory_id=existing_memory.id,
+                version_number=existing_memory.current_version,
+                canonical_text=candidate.canonical_text,
+                embedding_text=candidate.embedding_text,
+                structured_payload_json=candidate.structured_payload_json,
+                change_type="updated",
+            )
+            self.db.add(version)
+            memory = existing_memory
+        elif decision == "merge" and existing_memory is not None:
+            existing_memory.canonical_text = f"{existing_memory.canonical_text}\n{candidate.canonical_text}".strip()
+            existing_memory.embedding_text = f"{existing_memory.embedding_text}\n{candidate.embedding_text}".strip()
+            existing_memory.normalized_text = f"{existing_memory.normalized_text} {candidate.normalized_text}".strip()
+            existing_memory.current_version += 1
+            existing_memory.last_updated_at = now
+            version = AtomicMemoryVersion(
+                memory_id=existing_memory.id,
+                version_number=existing_memory.current_version,
+                canonical_text=existing_memory.canonical_text,
+                embedding_text=existing_memory.embedding_text,
+                structured_payload_json=existing_memory.structured_payload_json,
+                change_type="merged",
+            )
+            self.db.add(version)
+            memory = existing_memory
+        else:
+            memory = AtomicMemory(
+                thread_id=thread_id,
+                user_id=user_id,
+                memory_type=candidate.memory_type,
+                subtype=candidate.subtype,
+                title=candidate.title,
+                canonical_text=candidate.canonical_text,
+                embedding_text=candidate.embedding_text,
+                structured_payload_json=candidate.structured_payload_json,
+                normalized_text=candidate.normalized_text,
+                confidence=candidate.confidence,
+                source_type=candidate.source_type,
+                status="active",
+                importance_score=candidate.importance_score,
+                first_seen_at=now,
+                last_updated_at=now,
+                current_version=1,
+            )
+            self.db.add(memory)
+            self.db.flush()
+            version = AtomicMemoryVersion(
+                memory_id=memory.id,
+                version_number=1,
+                canonical_text=candidate.canonical_text,
+                embedding_text=candidate.embedding_text,
+                structured_payload_json=candidate.structured_payload_json,
+                change_type="created",
+            )
+            self.db.add(version)
+        self.db.flush()
+        if memory.embedding is None:
+            memory.embedding = MemoryEmbedding(memory_id=memory.id, embedding_model=self.settings.embedding_model_name, vector=vector)
+        else:
+            memory.embedding.embedding_model = self.settings.embedding_model_name
+            memory.embedding.vector = vector
+        if source_selection_id is not None:
+            self.db.add(
+                MemoryEvidence(
+                    memory_id=memory.id,
+                    source_type="manual_selection",
+                    source_selection_id=source_selection_id,
+                    evidence_excerpt=candidate.canonical_text[:500],
+                )
+            )
+        self.db.commit()
+        self.db.refresh(memory)
+        return memory
+
+    def ingest_manual_selection(self, selection: ManualSelection) -> list[AtomicMemory]:
+        candidates = self.extract_candidates(selection.thread_id, selection.selected_text)
+        return self.compare_and_store(selection.thread_id, selection.user_id, selection.id, candidates)
+
+    def ingest_chat_turn(self, turn: ChatTurn) -> ThreadSummary:
+        thread = self.db.get(MemoryThread, turn.thread_id)
+        if thread is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Thread not found")
+        return self.update_thread_summary(thread)
+
+    def search(self, request: MemorySearchRequest, user_id: UUID):
+        query_vector = self.embeddings.encode([request.query])[0]
+        distance = MemoryEmbedding.vector.cosine_distance(query_vector)
+        stmt = (
+            select(AtomicMemory, distance.label("distance"))
+            .join(MemoryEmbedding, MemoryEmbedding.memory_id == AtomicMemory.id)
+            .where(AtomicMemory.user_id == user_id)
+        )
+        if request.thread_id is not None:
+            stmt = stmt.where(AtomicMemory.thread_id == request.thread_id)
+        if request.memory_type is not None:
+            stmt = stmt.where(AtomicMemory.memory_type == request.memory_type)
+        stmt = stmt.where(AtomicMemory.status == "active").order_by(distance).limit(min(request.limit * 5, 50))
+        results = []
+        now = utcnow()
+        for memory, distance_value in self.db.execute(stmt).all():
+            similarity = max(0.0, 1.0 - float(distance_value or 0.0))
+            age_hours = max(0.0, (now - memory.last_updated_at).total_seconds() / 3600.0)
+            recency = 1.0 / (1.0 + age_hours / 24.0)
+            importance = float(memory.importance_score or 0.0)
+            score = round((similarity * 0.65) + (recency * 0.2) + (importance * 0.15), 4)
+            results.append({"memory": memory, "score": score})
+        results.sort(key=lambda item: item["score"], reverse=True)
+        results = results[: request.limit]
+        return results

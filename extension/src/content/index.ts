@@ -1,0 +1,96 @@
+import { browser } from "../shared/browser";
+import { sha256Hex } from "../shared/hash";
+import type { ConversationSnapshot, SiteAdapter } from "./adapters";
+import { createAdapter } from "./adapters";
+
+const adapter: SiteAdapter = createAdapter();
+let lastSnapshotKey = "";
+let lastSelectionKey = "";
+let scanTimer: number | undefined;
+
+async function captureSnapshot(snapshot: ConversationSnapshot): Promise<void> {
+  const activeThreadId = await getActiveThreadId();
+  if (!activeThreadId) {
+    return;
+  }
+  const promptHash = await sha256Hex(snapshot.promptText);
+  const replyHash = await sha256Hex(snapshot.replyText);
+  const key = `${activeThreadId}:${snapshot.site}:${snapshot.sourceConversationId}:${promptHash}:${replyHash}`;
+  if (key === lastSnapshotKey || snapshot.isPartial) {
+    return;
+  }
+  lastSnapshotKey = key;
+  try {
+    const response = await browser.runtime.sendMessage({
+      type: "capture/turn",
+      payload: {
+        thread_id: activeThreadId,
+        source_site: snapshot.site,
+        source_url: snapshot.sourceUrl,
+        prompt_text: snapshot.promptText,
+        reply_text: snapshot.replyText,
+        prompt_hash: promptHash,
+        reply_hash: replyHash,
+        capture_method: snapshot.captureMethod,
+        is_partial: snapshot.isPartial,
+        captured_at: new Date().toISOString(),
+        response_completed_at: new Date().toISOString(),
+      },
+    });
+    if (response && response.ok === false) {
+      throw new Error(response.error ?? "Capture failed");
+    }
+  } catch {
+    lastSnapshotKey = "";
+  }
+}
+
+async function getActiveThreadId(): Promise<string | null> {
+  const response = await browser.runtime.sendMessage({ type: "state/get" });
+  if (response?.ok && response.state) {
+    return response.state.activeThreadId ?? null;
+  }
+  return null;
+}
+
+function scan(): void {
+  const snapshot = adapter.getLatestSnapshot();
+  if (!snapshot) {
+    return;
+  }
+  window.clearTimeout(scanTimer);
+  scanTimer = window.setTimeout(() => {
+    void captureSnapshot(snapshot);
+  }, 1500);
+}
+
+function observePage(): void {
+  const observer = new MutationObserver(() => scan());
+  observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+  window.addEventListener("focus", () => scan());
+  window.addEventListener("selectionchange", () => {
+    const selection = adapter.getSelectionText();
+    if (!selection) {
+      return;
+    }
+    const selectionKey = `${selection.slice(0, 256)}:${selection.length}`;
+    if (selectionKey === lastSelectionKey) {
+      return;
+    }
+    lastSelectionKey = selectionKey;
+  });
+  scan();
+}
+
+browser.runtime.onMessage.addListener(async (message: { type: string; text?: string }) => {
+  if (message.type === "selection/current") {
+    return { ok: true, text: adapter.getSelectionText() };
+  }
+  if (message.type === "insertion/insert" && typeof message.text === "string") {
+    await adapter.insertText(message.text);
+    return { ok: true };
+  }
+  return { ok: false, error: "Unsupported content-script message" };
+});
+
+observePage();

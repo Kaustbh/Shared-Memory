@@ -1,0 +1,76 @@
+export type SiteName = "chatgpt" | "claude" | "unknown";
+
+export interface User {
+  id: string;
+  auth_provider: string;
+  auth_provider_user_id: string;
+  email: string | null;
+  plan: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface TokenPair {
+  access_token: string;
+  refresh_token: string;
+  token_type: string;
+  user: User;
+}
+
+export interface Thread {
+  id: string;
+  user_id: string;
+  title: string;
+  description: string | null;
+  status: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface Memory {
+  id: string;
+  thread_id: string;
+  user_id: string;
+  memory_type: string;
+  subtype: string | null;
+  title: string;
+  canonical_text: string;
+  embedding_text: string;
+  structured_payload_json: Record<string, unknown> | null;
+  normalized_text: string;
+  confidence: number;
+  source_type: string;
+  status: string;
+  importance_score: number;
+  first_seen_at: string;
+  last_updated_at: string;
+  current_version: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ThreadSummary {
+  id: string;
+  thread_id: string;
+  summary_text: string;
+  version: number;
+  based_on_turn_cursor: string | null;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ApiSettings {
+  apiBaseUrl: string;
+}
+
+export interface BackgroundState {
+  apiBaseUrl: string;
+  authenticated: boolean;
+  user: User | null;
+  accessToken: string | null;
+  refreshToken: string | null;
+  threads: Thread[];
+  activeThreadId: string | null;
+  queueLength: number;
+}
+
