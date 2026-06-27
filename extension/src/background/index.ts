@@ -3,6 +3,18 @@ import { browser } from "../shared/browser";
 import type { MessageRequest, MessageResponse } from "../shared/messages";
 import { buildState, createThread, enqueueEvent, flushQueue, getThreadMemories, getThreadSummary, listThreads, login, logout, register, saveApiSettings, searchMemories, selectThread } from "./api";
 
+function normalizeApiOrigin(rawApiBaseUrl: string): string {
+  const value = rawApiBaseUrl.trim();
+  if (!value) {
+    throw new Error("API base URL is not configured");
+  }
+  if (/^https?:\/\//i.test(value)) {
+    return new URL(value).origin;
+  }
+  const inferred = value.startsWith("localhost") || value.startsWith("127.0.0.1") ? `http://${value}` : `https://${value}`;
+  return new URL(inferred).origin;
+}
+
 const sentryDsn = import.meta.env.VITE_SENTRY_DSN as string | undefined;
 if (sentryDsn) {
   Sentry.init({ dsn: sentryDsn, tracesSampleRate: 0.1 });
@@ -62,8 +74,6 @@ browser.runtime.onMessage.addListener(async (message: MessageRequest): Promise<M
         return { ok: true, result: await getThreadSummary(message.threadId) };
       case "thread/memories":
         return { ok: true, result: await getThreadMemories(message.threadId) };
-      case "permissions/request":
-        return { ok: true, result: await browser.permissions.request({ origins: [new URL(message.apiBaseUrl).origin + "/*"] }) };
       case "selection/current":
       case "insertion/insert":
         return { ok: false, error: "Message must be handled by the content script" };

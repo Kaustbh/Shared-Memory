@@ -7,6 +7,7 @@ Create Date: 2026-06-25
 
 from alembic import op
 import sqlalchemy as sa
+from sqlalchemy.dialects.postgresql import JSONB
 from pgvector.sqlalchemy import Vector
 
 
@@ -136,7 +137,7 @@ def upgrade() -> None:
         sa.Column("title", sa.String(length=255), nullable=False),
         sa.Column("canonical_text", sa.Text(), nullable=False),
         sa.Column("embedding_text", sa.Text(), nullable=False),
-        sa.Column("structured_payload_json", sa.JSON(), nullable=True),
+        sa.Column("structured_payload_json", JSONB, nullable=True),
         sa.Column("normalized_text", sa.Text(), nullable=False),
         sa.Column("confidence", sa.Numeric(5, 4), nullable=False),
         sa.Column("source_type", sa.String(length=32), nullable=False),
@@ -157,6 +158,7 @@ def upgrade() -> None:
         ["structured_payload_json"],
         unique=False,
         postgresql_using="gin",
+        postgresql_ops={"structured_payload_json": "jsonb_path_ops"},
     )
 
     op.create_table(
@@ -166,7 +168,7 @@ def upgrade() -> None:
         sa.Column("version_number", sa.Integer(), nullable=False),
         sa.Column("canonical_text", sa.Text(), nullable=False),
         sa.Column("embedding_text", sa.Text(), nullable=False),
-        sa.Column("structured_payload_json", sa.JSON(), nullable=True),
+        sa.Column("structured_payload_json", JSONB, nullable=True),
         sa.Column("change_type", sa.String(length=32), nullable=False),
         sa.Column("created_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),
         sa.Column("updated_at", sa.DateTime(timezone=True), server_default=sa.func.now(), nullable=False),

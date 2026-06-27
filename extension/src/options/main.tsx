@@ -20,9 +20,20 @@ function OptionsPage() {
     setStatus(null);
     setError(null);
     try {
-      const permissionResponse = await browser.runtime.sendMessage({ type: "permissions/request", apiBaseUrl });
-      if (!permissionResponse?.ok || permissionResponse.result !== true) {
-        throw new Error(permissionResponse?.error ?? "Permission request failed");
+      let normalizedOrigin = "";
+      try {
+        let value = apiBaseUrl.trim();
+        if (!value) throw new Error("API base URL is not configured");
+        if (!/^https?:\/\//i.test(value)) {
+          value = value.startsWith("localhost") || value.startsWith("127.0.0.1") ? `http://${value}` : `https://${value}`;
+        }
+        normalizedOrigin = new URL(value).origin;
+      } catch (err) {
+        throw new Error("Invalid API base URL format");
+      }
+      const granted = await browser.permissions.request({ origins: [`${normalizedOrigin}/*`] });
+      if (!granted) {
+        throw new Error("Permission request failed or was denied");
       }
       const response = await browser.runtime.sendMessage({ type: "settings/save", apiBaseUrl });
       if (!response?.ok) {

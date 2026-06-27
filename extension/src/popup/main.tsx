@@ -80,6 +80,7 @@ function App() {
   async function handleAuth() {
     setLocalError(null);
     setLocalSuccess(null);
+    useAppStore.setState({ loading: true });
     try {
       const message =
         mode === "login"
@@ -96,6 +97,7 @@ function App() {
       }
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : "Auth failed");
+      useAppStore.setState({ loading: false });
     }
   }
 

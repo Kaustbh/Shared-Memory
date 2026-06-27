@@ -97,23 +97,49 @@ function createChatGPTAdapter(): SiteAdapter {
 }
 
 function createClaudeAdapter(): SiteAdapter {
+  function getClaudeConversationId(): string | null {
+    // Claude URLs look like: /chat/abc123-...
+    const match = window.location.pathname.match(/\/chat\/([^/?#]+)/);
+    return match ? match[1] : window.location.pathname || null;
+  }
+
+  function isStreaming(): boolean {
+    // Confirmed from actual Claude DOM: stop button has aria-label="Stop Response"
+    return Boolean(
+      document.querySelector('button[aria-label="Stop Response"]') ||
+      document.querySelector('[data-testid="stop-button"]'),
+    );
+  }
+
+  function getAssistantNodes(): Element[] {
+    // From actual Claude HTML: assistant content is in `.standard-markdown` divs
+    // data-testid="assistant-message" is NOT present in Claude's current DOM
+    const byClass = Array.from(document.querySelectorAll(".standard-markdown"));
+    if (byClass.length > 0) return byClass;
+    // Fallbacks for potential future DOM changes
+    const byTestId = Array.from(document.querySelectorAll('[data-testid="assistant-message"]'));
+    if (byTestId.length > 0) return byTestId;
+    return Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
+  }
+
   return {
     site: "claude",
     matches() {
       return true;
     },
     getConversationId() {
-      return window.location.pathname || null;
+      return getClaudeConversationId();
     },
     getLatestSnapshot() {
+      // Confirmed from actual Claude DOM: user messages have data-testid="user-message"
       const promptNodes = Array.from(
-        document.querySelectorAll('[data-testid*="user"], [data-message-author-role="user"], article'),
+        document.querySelectorAll('[data-testid="user-message"]'),
       );
-      const replyNodes = Array.from(
-        document.querySelectorAll('[data-testid*="assistant"], [data-message-author-role="assistant"], article'),
-      );
+      const replyNodes = getAssistantNodes();
+
       const prompt = promptNodes.at(-1);
       const reply = replyNodes.at(-1);
+
       if (!prompt || !reply) {
         return null;
       }
@@ -122,15 +148,19 @@ function createClaudeAdapter(): SiteAdapter {
       if (!promptText || !replyText) {
         return null;
       }
+      // Guard: if prompt and reply have identical text something went wrong
+      if (promptText === replyText) {
+        return null;
+      }
       return {
         site: "claude",
         sourceUrl: window.location.href,
-        sourceConversationId: window.location.pathname,
+        sourceConversationId: getClaudeConversationId(),
         promptText,
         replyText,
         promptHash: `${promptText.length}:${promptText.slice(0, 128)}`,
         replyHash: `${replyText.length}:${replyText.slice(0, 128)}`,
-        isPartial: Boolean(document.querySelector('button[aria-label*="Stop"], button[data-testid*="stop"]')),
+        isPartial: isStreaming(),
         captureMethod: "dom_observer",
       };
     },
@@ -150,6 +180,7 @@ function createClaudeAdapter(): SiteAdapter {
     },
   };
 }
+
 
 function createFallbackAdapter(): SiteAdapter {
   return {

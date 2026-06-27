@@ -1,8 +1,33 @@
 from functools import lru_cache
+from importlib.util import find_spec
 from typing import List
+from urllib.parse import quote
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def normalize_database_url(raw_url: str) -> str:
+    raw_url = raw_url.strip()
+    if "://" not in raw_url:
+        return raw_url
+
+    scheme, remainder = raw_url.split("://", 1)
+    if "@" not in remainder:
+        return raw_url
+
+    auth_part, host_part = remainder.rsplit("@", 1)
+    if ":" in auth_part:
+        username, password = auth_part.split(":", 1)
+        auth_part = f"{username}:{quote(password, safe='')}"
+
+    if scheme in {"postgresql", "postgres"}:
+        if find_spec("psycopg") is not None:
+            scheme = "postgresql+psycopg"
+        elif find_spec("psycopg2") is not None:
+            scheme = "postgresql+psycopg2"
+
+    return f"{scheme}://{auth_part}@{host_part}"
 
 
 class Settings(BaseSettings):
@@ -31,7 +56,11 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_regex(self) -> str:
-        return r"^(chrome|moz|safari|edge)-extension://.*$"
+        return r"^(chrome|moz|edge)-extension://.*$|^safari-web-extension://.*$"
+
+    @property
+    def sqlalchemy_database_url(self) -> str:
+        return normalize_database_url(self.database_url)
 
     @property
     def is_production(self) -> bool:

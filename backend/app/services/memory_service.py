@@ -72,6 +72,14 @@ class MemoryService:
         thread = self.db.scalar(select(MemoryThread).where(MemoryThread.id == thread.id).with_for_update()) or thread
         latest_summary = self.get_latest_summary(thread.id)
         turn_count = self.db.scalar(select(func.count()).select_from(ChatTurn).where(ChatTurn.thread_id == thread.id)) or 0
+        recent_turns = self.db.scalars(
+            select(ChatTurn)
+            .where(ChatTurn.thread_id == thread.id)
+            .order_by(desc(ChatTurn.created_at))
+            .limit(1)
+        ).all()
+        recent_turns_text = [{"prompt": t.prompt_text, "reply": t.reply_text} for t in reversed(recent_turns)]
+
         prompt = (
             "You maintain a rolling thread summary for memory grounding. "
             "Return strict JSON with keys summary_text and based_on_turn_cursor."
@@ -80,9 +88,11 @@ class MemoryService:
             "thread_title": thread.title,
             "existing_summary": latest_summary.summary_text if latest_summary else "",
             "turn_count": turn_count,
+            "recent_turns": recent_turns_text,
+            "latest_turn_cursor": str(recent_turns[0].id) if recent_turns else None,
         }
         summary_text = context["existing_summary"]
-        based_on_turn_cursor = None
+        based_on_turn_cursor = context["latest_turn_cursor"]
         try:
             response = self.llm.generate(prompt, f"Context: {context}", temperature=0.2)
             if isinstance(response.json_data, dict):
@@ -131,6 +141,15 @@ class MemoryService:
         for item in payload:
             if not isinstance(item, dict):
                 continue
+            payload_json = item.get("structured_payload_json")
+            if isinstance(payload_json, str):
+                try:
+                    payload_json = json.loads(payload_json)
+                except Exception:
+                    payload_json = None
+            if not isinstance(payload_json, dict):
+                payload_json = None
+                
             candidates.append(
                 MemoryCandidate(
                     memory_type=str(item.get("memory_type", "domain_fact"))
@@ -139,7 +158,7 @@ class MemoryService:
                     title=str(item.get("title", "Memory")).strip()[:255],
                     canonical_text=str(item.get("canonical_text", selected_text)).strip(),
                     embedding_text=str(item.get("embedding_text", item.get("canonical_text", selected_text))).strip(),
-                    structured_payload_json=item.get("structured_payload_json"),
+                    structured_payload_json=payload_json,
                     normalized_text=str(item.get("normalized_text", selected_text)).strip().lower(),
                     confidence=max(0.0, min(1.0, float(item.get("confidence", 0.8)))),
                     source_type=str(item.get("source_type", "manual"))
@@ -181,7 +200,7 @@ class MemoryService:
                 similar_memories = [exact_match]
             else:
                 vector = self.embeddings.encode([candidate.embedding_text])[0]
-                similar_memories = self.find_similar_memories(thread_id, candidate.embedding_text)
+                similar_memories = self.find_similar_memories(thread_id, vector)
                 decision = self.decide_candidate(candidate, similar_memories)
             if decision in {"duplicate", "ignore"}:
                 continue
@@ -191,9 +210,8 @@ class MemoryService:
             stored.append(memory)
         return stored
 
-    def find_similar_memories(self, thread_id: UUID, query: str, limit: int = 5) -> list[AtomicMemory]:
-        vector = self.embeddings.encode([query])[0]
-        distance = MemoryEmbedding.vector.cosine_distance(vector)
+    def find_similar_memories(self, thread_id: UUID, query_vector: list[float], limit: int = 5) -> list[AtomicMemory]:
+        distance = MemoryEmbedding.vector.cosine_distance(query_vector)
         stmt = (
             select(AtomicMemory)
             .join(MemoryEmbedding, MemoryEmbedding.memory_id == AtomicMemory.id)

@@ -136,6 +136,15 @@ textarea {
   color: #05111c;
   font-weight: 700;
   cursor: pointer;
+  transition: opacity 0.2s, transform 0.1s;
+}
+
+.button:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.button:active:not(:disabled) {
+  transform: scale(0.98);
 }
 
 .button.secondary {

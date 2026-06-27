@@ -2,8 +2,20 @@ import { browser } from "../shared/browser";
 import type { TokenPair, Thread, ThreadSummary, Memory, BackgroundState } from "../shared/types";
 import { getAuth, getSettings, setAuth, setSettings, setThreads, getThreads, getQueue, setQueue, StoredQueueItem, getActiveThreadId, setActiveThreadId } from "../shared/storage";
 
+function normalizeApiBaseUrl(rawApiBaseUrl: string): string {
+  const value = rawApiBaseUrl.trim();
+  if (!value) {
+    throw new Error("API base URL is not configured");
+  }
+  if (/^https?:\/\//i.test(value)) {
+    return new URL(value).origin;
+  }
+  const inferred = value.startsWith("localhost") || value.startsWith("127.0.0.1") ? `http://${value}` : `https://${value}`;
+  return new URL(inferred).origin;
+}
+
 export async function saveApiSettings(apiBaseUrl: string): Promise<BackgroundState> {
-  const normalized = new URL(apiBaseUrl).origin;
+  const normalized = normalizeApiBaseUrl(apiBaseUrl);
   await setSettings({ apiBaseUrl: normalized });
   return buildState();
 }
