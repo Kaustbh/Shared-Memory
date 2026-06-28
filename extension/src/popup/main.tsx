@@ -44,7 +44,19 @@ function App() {
   const [localError, setLocalError] = useState<string | null>(null);
   const [localSuccess, setLocalSuccess] = useState<string | null>(null);
   const [selectedMemoryIds, setSelectedMemoryIds] = useState<Set<string>>(new Set());
+  const [isCapturingEnabled, setIsCapturingEnabled] = useState(false);
   const activeThread = useMemo(() => threads.find((thread) => thread.id === activeThreadId) ?? null, [threads, activeThreadId]);
+
+  useEffect(() => {
+    browser.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
+      const tab = tabs[0];
+      if (tab?.id) {
+        browser.tabs.sendMessage(tab.id, { type: "capture/status" })
+          .then((res) => { if (res?.ok) setIsCapturingEnabled(res.enabled); })
+          .catch(() => undefined);
+      }
+    });
+  }, []);
 
   useEffect(() => {
     void refreshState();
@@ -108,6 +120,12 @@ function App() {
   async function handleCreateThread() {
     setLocalError(null);
     try {
+      const tabs = await browser.tabs.query({ active: true, currentWindow: true });
+      if (tabs[0]?.id) {
+        browser.tabs.sendMessage(tabs[0].id, { type: "capture/disable" }).catch(() => undefined);
+      }
+      setIsCapturingEnabled(false);
+
       const response = await browser.runtime.sendMessage({
         type: "threads/create",
         title: threadTitle,
@@ -131,6 +149,12 @@ function App() {
 
   async function handleSelectThread(threadId: string) {
     try {
+      const tabs = await browser.tabs.query({ active: true, currentWindow: true });
+      if (tabs[0]?.id) {
+        browser.tabs.sendMessage(tabs[0].id, { type: "capture/disable" }).catch(() => undefined);
+      }
+      setIsCapturingEnabled(false);
+
       const response = await browser.runtime.sendMessage({ type: "threads/select", threadId });
       if (response?.ok && response.state) {
         useAppStore.setState(response.state);
@@ -150,6 +174,20 @@ function App() {
       await refreshState();
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : "Queue flush failed");
+    }
+  }
+
+  async function toggleCapture() {
+    try {
+      const tabs = await browser.tabs.query({ active: true, currentWindow: true });
+      const tab = tabs[0];
+      if (!tab?.id) throw new Error("No active tab");
+      const res = await browser.tabs.sendMessage(tab.id, { type: "capture/toggle" });
+      if (res?.ok) {
+        setIsCapturingEnabled(res.enabled);
+      }
+    } catch (error) {
+      setLocalError("Not on a supported LLM page.");
     }
   }
 
@@ -311,6 +349,13 @@ function App() {
                 </div>
                 <div className="meta">Queued events: {queueLength}</div>
                 <div className="row wrap">
+                  <button 
+                    className={`button ${isCapturingEnabled ? "primary" : "secondary"}`} 
+                    onClick={() => void toggleCapture()}
+                    style={{ backgroundColor: isCapturingEnabled ? "#10a37f" : undefined, color: isCapturingEnabled ? "white" : undefined }}
+                  >
+                    Capture: {isCapturingEnabled ? "ON" : "OFF"}
+                  </button>
                   <button className="button secondary" onClick={() => void refreshState()}>
                     Refresh
                   </button>

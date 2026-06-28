@@ -8,6 +8,8 @@ let lastSnapshotKey = "";
 let lastSelectionKey = "";
 let scanTimer: number | undefined;
 let userJustSentPrompt = false;
+let isCapturingEnabled = false;
+let lastConvIdForToggle: string | null = null;
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) {
@@ -80,14 +82,22 @@ async function getActiveThreadId(): Promise<string | null> {
 }
 
 function scan(): void {
-  // Guard: Only process DOM updates if the user explicitly triggered a new prompt.
-  // This completely ignores the massive DOM floods when switching tabs or loading history.
-  if (!userJustSentPrompt) return;
-
   const snapshot = adapter.getLatestSnapshot();
   if (!snapshot) {
     return;
   }
+
+  // Reset capturing to false if we navigate to a new chat (SPA routing)
+  if (snapshot.sourceConversationId !== lastConvIdForToggle) {
+    isCapturingEnabled = false;
+    lastConvIdForToggle = snapshot.sourceConversationId;
+  }
+
+  if (!isCapturingEnabled) return;
+
+  // Guard: Only process DOM updates if the user explicitly triggered a new prompt.
+  // This completely ignores the massive DOM floods when switching tabs or loading history.
+  if (!userJustSentPrompt) return;
   window.clearTimeout(scanTimer);
   scanTimer = window.setTimeout(() => {
     void captureSnapshot(snapshot);
@@ -119,6 +129,17 @@ browser.runtime.onMessage.addListener(async (message: { type: string; text?: str
   if (message.type === "insertion/insert" && typeof message.text === "string") {
     await adapter.insertText(message.text);
     return { ok: true };
+  }
+  if (message.type === "capture/status") {
+    return { ok: true, enabled: isCapturingEnabled };
+  }
+  if (message.type === "capture/toggle") {
+    isCapturingEnabled = !isCapturingEnabled;
+    return { ok: true, enabled: isCapturingEnabled };
+  }
+  if (message.type === "capture/disable") {
+    isCapturingEnabled = false;
+    return { ok: true, enabled: isCapturingEnabled };
   }
   return { ok: false, error: "Unsupported content-script message" };
 });
