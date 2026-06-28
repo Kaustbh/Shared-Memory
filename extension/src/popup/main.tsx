@@ -43,6 +43,7 @@ function App() {
   const [threadDescription, setThreadDescription] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   const [localSuccess, setLocalSuccess] = useState<string | null>(null);
+  const [selectedMemoryIds, setSelectedMemoryIds] = useState<Set<string>>(new Set());
   const activeThread = useMemo(() => threads.find((thread) => thread.id === activeThreadId) ?? null, [threads, activeThreadId]);
 
   useEffect(() => {
@@ -72,7 +73,10 @@ function App() {
     }).catch(() => undefined);
     void browser.runtime.sendMessage({ type: "thread/memories", threadId: activeThreadId }).then((response) => {
       if (response?.ok && response.result) {
-        useAppStore.setState({ memories: response.result as Memory[] });
+        const loaded = response.result as Memory[];
+        useAppStore.setState({ memories: loaded });
+        // Default: all memories selected
+        setSelectedMemoryIds(new Set(loaded.map((m) => m.id)));
       }
     }).catch(() => undefined);
   }, [activeThreadId]);
@@ -193,13 +197,63 @@ function App() {
       });
       if (response?.ok && response.result) {
         const result = response.result as { items?: Array<{ memory: Memory; score: number }> };
-        useAppStore.setState({ memories: result.items?.map((item) => item.memory) ?? [] });
+        const found = result.items?.map((item) => item.memory) ?? [];
+        useAppStore.setState({ memories: found });
+        setSelectedMemoryIds(new Set(found.map((m) => m.id)));
       } else {
         throw new Error(response?.error ?? "Search failed");
       }
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : "Search failed");
     }
+  }
+
+  /** Send text to the active tab's LLM composer via the content script. */
+  async function handleInsert(text: string) {
+    setLocalError(null);
+    try {
+      const tabs = await browser.tabs.query({ active: true, currentWindow: true });
+      const tab = tabs[0];
+      if (!tab?.id) throw new Error("No active tab found");
+      const response = await browser.tabs.sendMessage(tab.id, { type: "insertion/insert", text });
+      if (!response?.ok) throw new Error(response?.error ?? "Insert failed");
+      setLocalSuccess("Context inserted into chat!");
+    } catch (error) {
+      setLocalError(error instanceof Error ? error.message : "Insert failed");
+    }
+  }
+
+  function buildContextBlock(selectedIds: Set<string>, includeSummary: boolean): string {
+    const parts: string[] = ["[Memory Context — Shared Memory Extension]"];
+    if (includeSummary && summary) {
+      parts.push(`Summary:\n${summary.summary_text}`);
+    }
+    const selected = memories.filter((m) => selectedIds.has(m.id));
+    if (selected.length > 0) {
+      parts.push("Key facts:");
+      selected.forEach((m) => parts.push(`• ${m.title}: ${m.canonical_text}`));
+    }
+    parts.push("---\nWith this context in mind, please help me with:");
+    return parts.join("\n\n");
+  }
+
+  const allSelected = memories.length > 0 && selectedMemoryIds.size === memories.length;
+
+  function toggleSelectAll() {
+    if (allSelected) {
+      setSelectedMemoryIds(new Set());
+    } else {
+      setSelectedMemoryIds(new Set(memories.map((m) => m.id)));
+    }
+  }
+
+  function toggleMemory(id: string) {
+    setSelectedMemoryIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
   }
 
   return (
@@ -314,9 +368,22 @@ function App() {
                     Save selection
                   </button>
                 </div>
-                <div className="meta">
-                  {summary ? `Summary v${summary.version}: ${summary.summary_text.slice(0, 180)}` : "No summary yet."}
-                </div>
+                {summary ? (
+                  <div className="summary-block">
+                    <div className="meta" style={{ flex: 1 }}>
+                      Summary v{summary.version}: {summary.summary_text.slice(0, 180)}{summary.summary_text.length > 180 ? "…" : ""}
+                    </div>
+                    <button
+                      className="button secondary insert-btn"
+                      title="Insert summary into chat"
+                      onClick={() => void handleInsert(`[Thread Summary — ${activeThread?.title ?? "Thread"}]\n\n${summary.summary_text}\n\n---\nWith this context in mind, please help me with:`)}
+                    >
+                      Insert ↗
+                    </button>
+                  </div>
+                ) : (
+                  <div className="meta">No summary yet.</div>
+                )}
               </section>
 
               <section className="card stack">
@@ -324,9 +391,19 @@ function App() {
                   <div className="title" style={{ fontSize: 18, margin: 0 }}>
                     Memory Search
                   </div>
-                  <button className="button secondary" onClick={() => void handleSearch()} disabled={!searchQuery.trim()}>
-                    Search
-                  </button>
+                  <div className="row">
+                    <button
+                      className={`button secondary${allSelected ? " active-toggle" : ""}`}
+                      style={{ fontSize: 11, padding: "6px 10px" }}
+                      onClick={toggleSelectAll}
+                      disabled={memories.length === 0}
+                    >
+                      {allSelected ? "✓ All" : "Select All"}
+                    </button>
+                    <button className="button secondary" onClick={() => void handleSearch()} disabled={!searchQuery.trim()}>
+                      Search
+                    </button>
+                  </div>
                 </div>
                 <input
                   className="input"
@@ -336,15 +413,49 @@ function App() {
                 />
                 <div className="list">
                   {memories.map((memory) => (
-                    <div key={memory.id} className="list-item">
-                      <div className="row wrap" style={{ justifyContent: "space-between" }}>
-                        <strong>{memory.title}</strong>
-                        <span className="meta">{memory.memory_type}</span>
+                    <div
+                      key={memory.id}
+                      className={`list-item memory-item${selectedMemoryIds.has(memory.id) ? " selected" : ""}`}
+                      onClick={() => toggleMemory(memory.id)}
+                    >
+                      <div className="row" style={{ gap: 8, alignItems: "flex-start" }}>
+                        <input
+                          type="checkbox"
+                          className="memory-checkbox"
+                          checked={selectedMemoryIds.has(memory.id)}
+                          onChange={() => toggleMemory(memory.id)}
+                          onClick={(e) => e.stopPropagation()}
+                        />
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div className="row wrap" style={{ justifyContent: "space-between" }}>
+                            <strong style={{ fontSize: 13 }}>{memory.title}</strong>
+                            <span className="meta">{memory.memory_type}</span>
+                          </div>
+                          <div className="meta" style={{ marginTop: 2 }}>{memory.canonical_text}</div>
+                        </div>
+                        <button
+                          className="button secondary insert-btn"
+                          title="Insert this memory into chat"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            void handleInsert(`• ${memory.title}: ${memory.canonical_text}`);
+                          }}
+                        >
+                          ↗
+                        </button>
                       </div>
-                      <div className="meta">{memory.canonical_text}</div>
                     </div>
                   ))}
                 </div>
+                {memories.length > 0 && (
+                  <button
+                    className="button"
+                    disabled={selectedMemoryIds.size === 0}
+                    onClick={() => void handleInsert(buildContextBlock(selectedMemoryIds, Boolean(summary)))}
+                  >
+                    Insert {selectedMemoryIds.size > 0 ? `${selectedMemoryIds.size} ` : ""}selected into chat ↗
+                  </button>
+                )}
               </section>
             </>
           )}

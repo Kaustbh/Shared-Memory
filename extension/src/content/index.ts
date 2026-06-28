@@ -7,6 +7,30 @@ const adapter: SiteAdapter = createAdapter();
 let lastSnapshotKey = "";
 let lastSelectionKey = "";
 let scanTimer: number | undefined;
+let userJustSentPrompt = false;
+
+window.addEventListener("keydown", (e) => {
+  if (e.key === "Enter" && !e.shiftKey) {
+    const target = e.target as Element;
+    if (target.tagName === "TEXTAREA" || target.hasAttribute("contenteditable")) {
+      userJustSentPrompt = true;
+    }
+  }
+}, { capture: true });
+
+window.addEventListener("mousedown", (e) => {
+  const target = e.target as Element;
+  const isSendAction =
+    target.closest('[data-testid="send-button"]') ||
+    target.closest('[aria-label*="Send"]') ||
+    target.closest('[aria-label*="send"]') ||
+    target.closest('[aria-label*="Regenerate"]') ||
+    target.closest('[aria-label*="regenerate"]');
+
+  if (isSendAction) {
+    userJustSentPrompt = true;
+  }
+}, { capture: true });
 
 async function captureSnapshot(snapshot: ConversationSnapshot): Promise<void> {
   const activeThreadId = await getActiveThreadId();
@@ -40,6 +64,8 @@ async function captureSnapshot(snapshot: ConversationSnapshot): Promise<void> {
     if (response && response.ok === false) {
       throw new Error(response.error ?? "Capture failed");
     }
+    // Successfully captured the final generated response, disarm the guard
+    userJustSentPrompt = false;
   } catch {
     lastSnapshotKey = "";
   }
@@ -54,6 +80,10 @@ async function getActiveThreadId(): Promise<string | null> {
 }
 
 function scan(): void {
+  // Guard: Only process DOM updates if the user explicitly triggered a new prompt.
+  // This completely ignores the massive DOM floods when switching tabs or loading history.
+  if (!userJustSentPrompt) return;
+
   const snapshot = adapter.getLatestSnapshot();
   if (!snapshot) {
     return;
