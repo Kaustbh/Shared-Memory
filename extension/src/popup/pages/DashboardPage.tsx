@@ -26,9 +26,8 @@ interface DashboardPageProps {
   onLogout: () => void;
   onInsert: (text: string) => void;
   onInsertMemories: () => void;
-  onSearch: (query: string) => void;
   onToggleMemory: (id: string) => void;
-  onToggleSelectAll: () => void;
+  onSetSelectedMemoryIds: (ids: Set<string>) => void;
 }
 
 /* ── small reusable helpers ── */
@@ -93,7 +92,6 @@ export function DashboardPage({
   localError,
   localSuccess,
   selectedMemoryIds,
-  searchQuery,
   onSelectThread,
   onCreateThread,
   onToggleCapture,
@@ -103,14 +101,14 @@ export function DashboardPage({
   onLogout,
   onInsert,
   onInsertMemories,
-  onSearch,
   onToggleMemory,
-  onToggleSelectAll,
+  onSetSelectedMemoryIds,
 }: DashboardPageProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [showModal, setShowModal] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [threadSearch, setThreadSearch] = useState("");
+  const [memorySearch, setMemorySearch] = useState("");
   
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [expandedMemories, setExpandedMemories] = useState<Set<string>>(new Set());
@@ -118,8 +116,24 @@ export function DashboardPage({
   const filteredThreads = threads.filter((t) =>
     t.title.toLowerCase().includes(threadSearch.toLowerCase())
   );
+  
+  const filteredMemories = memories.filter((m) => {
+    if (!memorySearch) return true;
+    const query = memorySearch.toLowerCase();
+    return (m.title?.toLowerCase().includes(query) ?? false) || 
+           (m.canonical_text?.toLowerCase().includes(query) ?? false);
+  });
 
-  const allSelected = memories.length > 0 && selectedMemoryIds.size === memories.length;
+  const allSelected = filteredMemories.length > 0 && 
+                      filteredMemories.every((m) => selectedMemoryIds.has(m.id));
+
+  function handleToggleSelectAll() {
+    if (allSelected) {
+      onSetSelectedMemoryIds(new Set());
+    } else {
+      onSetSelectedMemoryIds(new Set(filteredMemories.map(m => m.id)));
+    }
+  }
 
   async function handleCreate(title: string, description: string) {
     setModalError(null);
@@ -352,14 +366,7 @@ export function DashboardPage({
             )}
             Auto-Capture {isCapturingEnabled ? "ON" : "OFF"}
           </button>
-          <button
-            onClick={onRefresh}
-            className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs transition-all hover:bg-white/5 active:scale-95"
-            style={{ background: "rgba(20,20,34,0.5)", border: "1px solid #302840", color: "#a098b0", fontFamily: "Space Grotesk, sans-serif" }}
-          >
-            <span className="material-symbols-outlined text-[14px]">refresh</span>
-            Refresh
-          </button>
+
           <button
             onClick={onFlushQueue}
             className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs transition-all hover:bg-white/5 active:scale-95"
@@ -467,16 +474,16 @@ export function DashboardPage({
             <div className="flex items-center gap-2 mb-2">
               <span className="material-symbols-outlined text-[18px]" style={{ color: "#ff2d78" }}>bookmark</span>
               <h2 className="font-bold text-sm" style={{ fontFamily: "Sora, sans-serif", color: "#e8e0f0" }}>Memories</h2>
-              <span className="text-[10px]" style={{ color: "#5a5068", fontFamily: "Space Grotesk, sans-serif" }}>{memories.length}</span>
+              <span className="text-[10px]" style={{ color: "#5a5068", fontFamily: "Space Grotesk, sans-serif" }}>{filteredMemories.length}</span>
 
               {/* Select-all custom checkbox */}
-              {memories.length > 0 && (
+              {filteredMemories.length > 0 && (
                 <div 
                   className="flex items-center gap-1.5 ml-1 cursor-pointer transition-opacity hover:opacity-80" 
-                  onClick={onToggleSelectAll}
+                  onClick={handleToggleSelectAll}
                   title={allSelected ? "Deselect all" : "Select all"}
                 >
-                  <CustomCheckbox checked={allSelected} onChange={onToggleSelectAll} />
+                  <CustomCheckbox checked={allSelected} onChange={handleToggleSelectAll} />
                   <span className="text-[9px] uppercase tracking-wider" style={{ color: "#5a5068", fontFamily: "Space Grotesk, sans-serif" }}>
                     All
                   </span>
@@ -515,19 +522,19 @@ export function DashboardPage({
                 onFocus={(e) => { e.currentTarget.style.borderColor = "#ff2d78"; e.currentTarget.style.boxShadow = "0 0 8px rgba(255,45,120,0.15)"; }}
                 onBlur={(e) => { e.currentTarget.style.borderColor = "#302840"; e.currentTarget.style.boxShadow = "none"; }}
                 placeholder="Search memories…"
-                value={searchQuery}
-                onChange={(e) => onSearch(e.target.value)}
+                value={memorySearch}
+                onChange={(e) => setMemorySearch(e.target.value)}
               />
             </div>
 
-            {memories.length === 0 ? (
+            {filteredMemories.length === 0 ? (
               <GlassCard className="p-6 text-center">
                 <span className="material-symbols-outlined text-[32px] mb-2 block" style={{ color: "#302840" }}>memory</span>
-                <p className="text-xs" style={{ color: "#5a5068", fontFamily: "Inter, sans-serif" }}>No memories yet. Start capturing!</p>
+                <p className="text-xs" style={{ color: "#5a5068", fontFamily: "Inter, sans-serif" }}>No memories found.</p>
               </GlassCard>
             ) : (
               <div className="space-y-2">
-                {memories.map((memory) => {
+                {filteredMemories.map((memory) => {
                   const selected = selectedMemoryIds.has(memory.id);
                   const isExpanded = expandedMemories.has(memory.id);
                   return (
@@ -536,21 +543,21 @@ export function DashboardPage({
                       className="p-3 transition-all cursor-pointer group"
                       onClick={() => toggleMemoryExpanded(memory.id)}
                       style={{
-                        border: selected ? "1px solid rgba(255,45,120,0.35)" : "1px solid rgba(48,40,64,0.7)",
-                        background: selected ? "rgba(255,45,120,0.05)" : "rgba(20,20,34,0.65)",
+                        border: selected ? "1px solid rgba(255,45,120,0.15)" : "1px solid rgba(48,40,64,0.4)",
+                        background: selected ? "rgba(255,45,120,0.02)" : "rgba(20,20,34,0.4)",
                       }}
                     >
                       <div className="flex items-start gap-2.5">
                         <CustomCheckbox checked={selected} onChange={() => onToggleMemory(memory.id)} />
                         
                         <div className="flex-1 min-w-0">
-                          <div className="flex items-start justify-between gap-1 mb-1">
+                          <div className="flex items-start justify-between gap-1 mb-0.5">
                             <h4 className="font-bold text-xs leading-snug pt-0.5" style={{ fontFamily: "Sora, sans-serif", color: "#e8e0f0" }}>
                               {memory.title ?? "Memory"}
                             </h4>
                             <div className="flex items-center gap-1">
                                <button
-                                onClick={(e) => { e.stopPropagation(); onInsert(`• ${memory.title}: ${memory.canonical_text ?? memory.selected_text}`); }}
+                                onClick={(e) => { e.stopPropagation(); onInsert(`• ${memory.title}: ${memory.canonical_text}`); }}
                                 className="flex-shrink-0 flex items-center rounded p-1 transition-all hover:bg-white/10"
                                 style={{ color: "#5a5068" }}
                                 title="Insert into chat"
@@ -561,11 +568,11 @@ export function DashboardPage({
                           </div>
                           <p 
                             className={`text-[11px] leading-relaxed transition-all ${isExpanded ? "" : "line-clamp-2"}`} 
-                            style={{ color: "#a098b0", fontFamily: "Inter, sans-serif" }}
+                            style={{ color: "#807890", fontFamily: "Inter, sans-serif" }}
                           >
-                            {memory.selected_text}
+                            {memory.canonical_text}
                           </p>
-                          {(memory.selected_text?.length ?? 0) > 100 && (
+                          {(memory.canonical_text?.length ?? 0) > 100 && (
                              <div className="mt-1 flex justify-center opacity-0 group-hover:opacity-100 transition-opacity">
                                 <span className="material-symbols-outlined text-[14px] text-primary transition-colors">
                                   {isExpanded ? "expand_less" : "expand_more"}

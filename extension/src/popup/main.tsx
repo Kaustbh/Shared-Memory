@@ -33,10 +33,8 @@ function App() {
     queueLength,
     memories,
     summary,
-    searchQuery,
     loading,
     error,
-    setSearchQuery,
     refreshState,
   } = useAppStore();
   const [localError, setLocalError] = useState<string | null>(null);
@@ -199,27 +197,6 @@ function App() {
     }
   }
 
-  async function handleSearch() {
-    setLocalError(null);
-    try {
-      const response = await browser.runtime.sendMessage({
-        type: "memories/search",
-        query: searchQuery,
-        threadId: activeThreadId,
-      });
-      if (response?.ok && response.result) {
-        const result = response.result as { items?: Array<{ memory: Memory; score: number }> };
-        const found = result.items?.map((item) => item.memory) ?? [];
-        useAppStore.setState({ memories: found });
-        setSelectedMemoryIds(new Set(found.map((m) => m.id)));
-      } else {
-        throw new Error(response?.error ?? "Search failed");
-      }
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Search failed");
-    }
-  }
-
   /** Send text to the active tab's LLM composer via the content script. */
   async function handleInsert(text: string) {
     setLocalError(null);
@@ -249,15 +226,7 @@ function App() {
     return parts.join("\n\n");
   }
 
-  const allSelected = memories.length > 0 && selectedMemoryIds.size === memories.length;
 
-  function toggleSelectAll() {
-    if (allSelected) {
-      setSelectedMemoryIds(new Set());
-    } else {
-      setSelectedMemoryIds(new Set(memories.map((m) => m.id)));
-    }
-  }
 
   function toggleMemory(id: string) {
     setSelectedMemoryIds((prev) => {
@@ -304,7 +273,6 @@ function App() {
       localError={localError}
       localSuccess={localSuccess}
       selectedMemoryIds={selectedMemoryIds}
-      searchQuery={searchQuery}
       onSelectThread={(id) => void handleSelectThread(id)}
       onCreateThread={async (title, description) => {
         setLocalError(null);
@@ -317,9 +285,8 @@ function App() {
       onLogout={() => browser.runtime.sendMessage({ type: "auth/logout" }).then(() => refreshState()).catch(() => undefined)}
       onInsert={(text) => void handleInsert(text)}
       onInsertMemories={() => void handleInsert(buildContextBlock(selectedMemoryIds, Boolean(summary)))}
-      onSearch={(query) => { setSearchQuery(query); if (query.trim()) void handleSearch(); else void refreshState(); }}
       onToggleMemory={(id) => toggleMemory(id)}
-      onToggleSelectAll={() => toggleSelectAll()}
+      onSetSelectedMemoryIds={setSelectedMemoryIds}
     />
   );
 }
