@@ -6,6 +6,9 @@ import { sha256Hex } from "../shared/hash";
 import "../styles/app.css";
 import { useAppStore } from "../store/useAppStore";
 import type { Memory, Thread, ThreadSummary } from "../shared/types";
+import { AuthPage } from "./pages/AuthPage";
+import { WelcomePage } from "./pages/WelcomePage";
+import { DashboardPage } from "./pages/DashboardPage";
 
 const sentryDsn = import.meta.env.VITE_SENTRY_DSN as string | undefined;
 if (sentryDsn) {
@@ -36,11 +39,6 @@ function App() {
     setSearchQuery,
     refreshState,
   } = useAppStore();
-  const [mode, setMode] = useState<"login" | "register">("login");
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
-  const [threadTitle, setThreadTitle] = useState("");
-  const [threadDescription, setThreadDescription] = useState("");
   const [localError, setLocalError] = useState<string | null>(null);
   const [localSuccess, setLocalSuccess] = useState<string | null>(null);
   const [selectedMemoryIds, setSelectedMemoryIds] = useState<Set<string>>(new Set());
@@ -93,32 +91,8 @@ function App() {
     }).catch(() => undefined);
   }, [activeThreadId]);
 
-  async function handleAuth() {
-    setLocalError(null);
-    setLocalSuccess(null);
-    useAppStore.setState({ loading: true });
-    try {
-      const message =
-        mode === "login"
-          ? { type: "auth/login", email, password }
-          : { type: "auth/register", email, password };
-      const response = await sendMessage<{ ok: true }>(message);
-      if (response.ok) {
-        setLocalSuccess(mode === "login" ? "Logged in." : "Account created.");
-        await refreshState();
-        const listResponse = await browser.runtime.sendMessage({ type: "threads/list" });
-        if (listResponse?.ok && listResponse.threads) {
-          useAppStore.setState({ threads: listResponse.threads as Thread[] });
-        }
-      }
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Auth failed");
-      useAppStore.setState({ loading: false });
-    }
-  }
 
-  async function handleCreateThread() {
-    setLocalError(null);
+  async function handleCreateThread(title: string, description: string) {
     try {
       const tabs = await browser.tabs.query({ active: true, currentWindow: true });
       if (tabs[0]?.id) {
@@ -128,8 +102,8 @@ function App() {
 
       const response = await browser.runtime.sendMessage({
         type: "threads/create",
-        title: threadTitle,
-        description: threadDescription || undefined,
+        title,
+        description: description || undefined,
       });
       if (response?.ok && response.result) {
         const created = response.result as Thread;
@@ -137,13 +111,13 @@ function App() {
           threads: [created, ...threads.filter((thread) => thread.id !== created.id)],
           activeThreadId: created.id,
         });
-        setThreadTitle("");
-        setThreadDescription("");
       } else {
         throw new Error(response?.error ?? "Unable to create thread");
       }
-    } catch (error) {
-      setLocalError(error instanceof Error ? error.message : "Unable to create thread");
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Unable to create thread";
+      setLocalError(msg);
+      throw new Error(msg);
     }
   }
 
@@ -294,222 +268,59 @@ function App() {
     });
   }
 
+  if (!authenticated) {
+    return <AuthPage />;
+  }
+
+  if (threads.length === 0) {
+    return (
+      <WelcomePage
+        loading={loading}
+        error={error}
+        onCreateThread={async (title, description) => {
+          setLocalError(null);
+          try {
+            await handleCreateThread(title, description);
+          } catch (e) {
+            throw e;
+          }
+        }}
+      />
+    );
+  }
+
   return (
-    <div className="shell">
-      <div className="panel">
-        <header className="hero">
-          <div className="eyebrow">Shared Memory</div>
-          <h1 className="title">Cross-browser memory layer</h1>
-          <p className="subtitle">
-            Capture prompts, summarize threads, and reuse memories across ChatGPT and Claude.
-          </p>
-        </header>
-
-        <div className="content">
-          {!authenticated ? (
-            <section className="card stack">
-              <div className="tabs">
-                <button className={`tab ${mode === "login" ? "active" : ""}`} onClick={() => setMode("login")}>
-                  Login
-                </button>
-                <button className={`tab ${mode === "register" ? "active" : ""}`} onClick={() => setMode("register")}>
-                  Register
-                </button>
-              </div>
-              <div>
-                <label className="label">Email</label>
-                <input className="input" value={email} onChange={(event) => setEmail(event.target.value)} />
-              </div>
-              <div>
-                <label className="label">Password</label>
-                <input
-                  className="input"
-                  type="password"
-                  value={password}
-                  onChange={(event) => setPassword(event.target.value)}
-                />
-              </div>
-                <button className="button" onClick={() => void handleAuth()} disabled={loading}>
-                  {mode === "login" ? "Login" : "Create account"}
-                </button>
-            </section>
-          ) : (
-            <>
-              <section className="card stack">
-                <div className="row wrap" style={{ justifyContent: "space-between" }}>
-                  <div>
-                    <div className="meta">{user?.email ?? "Signed in"}</div>
-                    <div className="title" style={{ fontSize: 18, margin: "2px 0 0" }}>
-                      {activeThread?.title ?? "No thread selected"}
-                    </div>
-                  </div>
-                  <button className="button secondary" onClick={() => void browser.runtime.openOptionsPage()}>
-                    Settings
-                  </button>
-                </div>
-                <div className="meta">Queued events: {queueLength}</div>
-                <div className="row wrap">
-                  <button 
-                    className={`button ${isCapturingEnabled ? "primary" : "secondary"}`} 
-                    onClick={() => void toggleCapture()}
-                    style={{ backgroundColor: isCapturingEnabled ? "#10a37f" : undefined, color: isCapturingEnabled ? "white" : undefined }}
-                  >
-                    Capture: {isCapturingEnabled ? "ON" : "OFF"}
-                  </button>
-                  <button className="button secondary" onClick={() => void refreshState()}>
-                    Refresh
-                  </button>
-                  <button className="button secondary" onClick={() => void handleFlushQueue()}>
-                    Sync
-                  </button>
-                  <button
-                    className="button danger"
-                    onClick={() => browser.runtime.sendMessage({ type: "auth/logout" }).then(() => refreshState()).catch(() => undefined)}
-                  >
-                    Logout
-                  </button>
-                </div>
-              </section>
-
-              <section className="card stack">
-                <div className="title" style={{ fontSize: 18, margin: 0 }}>
-                  Threads
-                </div>
-                <div className="stack">
-                  <input className="input" placeholder="Thread title" value={threadTitle} onChange={(e) => setThreadTitle(e.target.value)} />
-                  <textarea
-                    className="textarea"
-                    placeholder="Description"
-                    value={threadDescription}
-                    onChange={(e) => setThreadDescription(e.target.value)}
-                  />
-                  <button className="button" onClick={() => void handleCreateThread()} disabled={!threadTitle.trim()}>
-                    Create thread
-                  </button>
-                </div>
-                <div className="list">
-                  {threads.map((thread) => (
-                    <button
-                      key={thread.id}
-                      className={`list-item ${thread.id === activeThreadId ? "active" : ""}`}
-                      onClick={() => void handleSelectThread(thread.id)}
-                    >
-                      <div className="row wrap" style={{ justifyContent: "space-between" }}>
-                        <strong>{thread.title}</strong>
-                        <span className="meta">{thread.status}</span>
-                      </div>
-                      {thread.description ? <div className="meta">{thread.description}</div> : null}
-                    </button>
-                  ))}
-                </div>
-              </section>
-
-              <section className="card stack">
-                <div className="title" style={{ fontSize: 18, margin: 0 }}>
-                  Capture
-                </div>
-                <div className="row wrap">
-                  <button className="button secondary" onClick={() => void handleCaptureSelection()} disabled={!activeThreadId}>
-                    Save selection
-                  </button>
-                </div>
-                {summary ? (
-                  <div className="summary-block">
-                    <div className="meta" style={{ flex: 1 }}>
-                      Summary v{summary.version}: {summary.summary_text.slice(0, 180)}{summary.summary_text.length > 180 ? "…" : ""}
-                    </div>
-                    <button
-                      className="button secondary insert-btn"
-                      title="Insert summary into chat"
-                      onClick={() => void handleInsert(`[Thread Summary — ${activeThread?.title ?? "Thread"}]\n\n${summary.summary_text}\n\n---\nWith this context in mind, please help me with:`)}
-                    >
-                      Insert ↗
-                    </button>
-                  </div>
-                ) : (
-                  <div className="meta">No summary yet.</div>
-                )}
-              </section>
-
-              <section className="card stack">
-                <div className="row wrap" style={{ justifyContent: "space-between" }}>
-                  <div className="title" style={{ fontSize: 18, margin: 0 }}>
-                    Memory Search
-                  </div>
-                  <div className="row">
-                    <button
-                      className={`button secondary${allSelected ? " active-toggle" : ""}`}
-                      style={{ fontSize: 11, padding: "6px 10px" }}
-                      onClick={toggleSelectAll}
-                      disabled={memories.length === 0}
-                    >
-                      {allSelected ? "✓ All" : "Select All"}
-                    </button>
-                    <button className="button secondary" onClick={() => void handleSearch()} disabled={!searchQuery.trim()}>
-                      Search
-                    </button>
-                  </div>
-                </div>
-                <input
-                  className="input"
-                  placeholder="Search memories"
-                  value={searchQuery}
-                  onChange={(event) => setSearchQuery(event.target.value)}
-                />
-                <div className="list">
-                  {memories.map((memory) => (
-                    <div
-                      key={memory.id}
-                      className={`list-item memory-item${selectedMemoryIds.has(memory.id) ? " selected" : ""}`}
-                      onClick={() => toggleMemory(memory.id)}
-                    >
-                      <div className="row" style={{ gap: 8, alignItems: "flex-start" }}>
-                        <input
-                          type="checkbox"
-                          className="memory-checkbox"
-                          checked={selectedMemoryIds.has(memory.id)}
-                          onChange={() => toggleMemory(memory.id)}
-                          onClick={(e) => e.stopPropagation()}
-                        />
-                        <div style={{ flex: 1, minWidth: 0 }}>
-                          <div className="row wrap" style={{ justifyContent: "space-between" }}>
-                            <strong style={{ fontSize: 13 }}>{memory.title}</strong>
-                            <span className="meta">{memory.memory_type}</span>
-                          </div>
-                          <div className="meta" style={{ marginTop: 2 }}>{memory.canonical_text}</div>
-                        </div>
-                        <button
-                          className="button secondary insert-btn"
-                          title="Insert this memory into chat"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void handleInsert(`• ${memory.title}: ${memory.canonical_text}`);
-                          }}
-                        >
-                          ↗
-                        </button>
-                      </div>
-                    </div>
-                  ))}
-                </div>
-                {memories.length > 0 && (
-                  <button
-                    className="button"
-                    disabled={selectedMemoryIds.size === 0}
-                    onClick={() => void handleInsert(buildContextBlock(selectedMemoryIds, Boolean(summary)))}
-                  >
-                    Insert {selectedMemoryIds.size > 0 ? `${selectedMemoryIds.size} ` : ""}selected into chat ↗
-                  </button>
-                )}
-              </section>
-            </>
-          )}
-
-          {localError || error ? <div className="error">{localError ?? error}</div> : null}
-          {localSuccess ? <div className="success">{localSuccess}</div> : null}
-        </div>
-      </div>
-    </div>
+    <DashboardPage
+      user={user}
+      threads={threads}
+      activeThread={activeThread}
+      activeThreadId={activeThreadId}
+      memories={memories}
+      summary={summary}
+      queueLength={queueLength}
+      isCapturingEnabled={isCapturingEnabled}
+      loading={loading}
+      error={error}
+      localError={localError}
+      localSuccess={localSuccess}
+      selectedMemoryIds={selectedMemoryIds}
+      searchQuery={searchQuery}
+      onSelectThread={(id) => void handleSelectThread(id)}
+      onCreateThread={async (title, description) => {
+        setLocalError(null);
+        await handleCreateThread(title, description);
+      }}
+      onToggleCapture={() => void toggleCapture()}
+      onRefresh={() => void refreshState()}
+      onFlushQueue={() => void handleFlushQueue()}
+      onCaptureSelection={() => void handleCaptureSelection()}
+      onLogout={() => browser.runtime.sendMessage({ type: "auth/logout" }).then(() => refreshState()).catch(() => undefined)}
+      onInsert={(text) => void handleInsert(text)}
+      onInsertMemories={() => void handleInsert(buildContextBlock(selectedMemoryIds, Boolean(summary)))}
+      onSearch={(query) => { setSearchQuery(query); if (query.trim()) void handleSearch(); else void refreshState(); }}
+      onToggleMemory={(id) => toggleMemory(id)}
+      onToggleSelectAll={() => toggleSelectAll()}
+    />
   );
 }
 

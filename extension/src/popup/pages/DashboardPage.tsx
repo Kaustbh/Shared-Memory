@@ -1,0 +1,602 @@
+import React, { useState } from "react";
+import type { Memory, Thread, ThreadSummary } from "../../shared/types";
+import { CreateThreadModal } from "../components/CreateThreadModal";
+
+interface DashboardPageProps {
+  user: { email: string } | null;
+  threads: Thread[];
+  activeThread: Thread | null;
+  activeThreadId: string | null;
+  memories: Memory[];
+  summary: ThreadSummary | null;
+  queueLength: number;
+  isCapturingEnabled: boolean;
+  loading: boolean;
+  error: string | null;
+  localError: string | null;
+  localSuccess: string | null;
+  selectedMemoryIds: Set<string>;
+  searchQuery: string;
+  onSelectThread: (id: string) => void;
+  onCreateThread: (title: string, description: string) => Promise<void>;
+  onToggleCapture: () => void;
+  onRefresh: () => void;
+  onFlushQueue: () => void;
+  onCaptureSelection: () => void;
+  onLogout: () => void;
+  onInsert: (text: string) => void;
+  onInsertMemories: () => void;
+  onSearch: (query: string) => void;
+  onToggleMemory: (id: string) => void;
+  onToggleSelectAll: () => void;
+}
+
+/* ── small reusable helpers ── */
+const pill = (active: boolean): React.CSSProperties =>
+  active
+    ? { background: "#1e1e30", border: "1px solid #ff2d78", boxShadow: "0 0 10px rgba(255,45,120,0.25)", color: "#ff2d78" }
+    : { background: "rgba(20,20,34,0.5)", border: "1px solid #302840", color: "#a098b0" };
+
+function GlassCard({ children, className = "", style = {}, onClick }: { children: React.ReactNode; className?: string; style?: React.CSSProperties; onClick?: () => void }) {
+  return (
+    <div
+      onClick={onClick}
+      className={className}
+      style={{
+        background: "rgba(20,20,34,0.65)",
+        backdropFilter: "blur(16px)",
+        border: "1px solid rgba(48,40,64,0.7)",
+        boxShadow: "0 4px 24px rgba(0,0,0,0.35), inset 0 1px 0 rgba(255,255,255,0.04)",
+        borderRadius: "0.75rem",
+        ...style,
+      }}
+    >
+      {children}
+    </div>
+  );
+}
+
+function CustomCheckbox({ checked, onChange }: { checked: boolean; onChange: () => void }) {
+  return (
+    <div
+      onClick={(e) => { e.stopPropagation(); onChange(); }}
+      className="flex items-center justify-center cursor-pointer transition-all flex-shrink-0"
+      style={{
+        width: 16,
+        height: 16,
+        borderRadius: 4,
+        background: checked ? "#ff2d78" : "rgba(255,255,255,0.05)",
+        border: checked ? "1px solid #ff2d78" : "1px solid rgba(255,255,255,0.2)",
+        boxShadow: checked ? "0 0 8px rgba(255,45,120,0.4)" : "none",
+        marginTop: 2,
+      }}
+    >
+      {checked && (
+        <svg className="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7" />
+        </svg>
+      )}
+    </div>
+  );
+}
+
+export function DashboardPage({
+  user,
+  threads,
+  activeThread,
+  memories,
+  summary,
+  queueLength,
+  isCapturingEnabled,
+  loading,
+  error,
+  localError,
+  localSuccess,
+  selectedMemoryIds,
+  searchQuery,
+  onSelectThread,
+  onCreateThread,
+  onToggleCapture,
+  onRefresh,
+  onFlushQueue,
+  onCaptureSelection,
+  onLogout,
+  onInsert,
+  onInsertMemories,
+  onSearch,
+  onToggleMemory,
+  onToggleSelectAll,
+}: DashboardPageProps) {
+  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [showModal, setShowModal] = useState(false);
+  const [modalError, setModalError] = useState<string | null>(null);
+  const [threadSearch, setThreadSearch] = useState("");
+  
+  const [summaryExpanded, setSummaryExpanded] = useState(false);
+  const [expandedMemories, setExpandedMemories] = useState<Set<string>>(new Set());
+
+  const filteredThreads = threads.filter((t) =>
+    t.title.toLowerCase().includes(threadSearch.toLowerCase())
+  );
+
+  const allSelected = memories.length > 0 && selectedMemoryIds.size === memories.length;
+
+  async function handleCreate(title: string, description: string) {
+    setModalError(null);
+    try {
+      await onCreateThread(title, description);
+      setShowModal(false);
+    } catch (e) {
+      setModalError(e instanceof Error ? e.message : "Failed to create thread");
+    }
+  }
+  
+  function toggleMemoryExpanded(id: string) {
+    setExpandedMemories(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  }
+
+  const displayError = localError ?? error;
+
+  return (
+    <div
+      className="relative flex flex-col"
+      style={{ minHeight: "100vh", background: "#0a0a12", color: "#e8e0f0" }}
+    >
+      {/* Create Thread Modal */}
+      {showModal && (
+        <CreateThreadModal
+          loading={loading}
+          error={modalError}
+          onClose={() => { setShowModal(false); setModalError(null); }}
+          onCreate={handleCreate}
+        />
+      )}
+
+      {/* Drawer Overlay */}
+      {drawerOpen && (
+        <div
+          className="fixed inset-0 z-40"
+          style={{ background: "rgba(0,0,0,0.5)", backdropFilter: "blur(2px)" }}
+          onClick={() => setDrawerOpen(false)}
+        />
+      )}
+
+      {/* ── Sidebar Drawer ── */}
+      <aside
+        className="fixed h-full top-0 left-0 z-50 flex flex-col transition-transform duration-300"
+        style={{
+          width: 260,
+          background: "rgba(14,14,22,0.97)",
+          backdropFilter: "blur(20px)",
+          borderRight: "1px solid rgba(48,40,64,0.6)",
+          boxShadow: "4px 0 32px rgba(0,0,0,0.6)",
+          transform: drawerOpen ? "translateX(0)" : "translateX(-100%)",
+        }}
+      >
+        <div className="flex flex-col h-full py-5 overflow-y-auto">
+          {/* Header */}
+          <div className="px-4 mb-4 flex items-center justify-between">
+            <span className="font-bold text-base" style={{ fontFamily: "Sora, sans-serif", color: "#e8e0f0" }}>
+              Threads
+            </span>
+            <button
+              className="p-1 rounded-lg transition-all hover:bg-white/10"
+              style={{ color: "#5a5068" }}
+              onClick={() => setDrawerOpen(false)}
+            >
+              <span className="material-symbols-outlined text-[20px]">close</span>
+            </button>
+          </div>
+
+          {/* Thread search */}
+          <div className="px-4 mb-3">
+            <div className="relative">
+              <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[16px]" style={{ color: "#5a5068" }}>search</span>
+              <input
+                className="w-full rounded-lg py-2 pl-8 pr-3 text-xs focus:outline-none transition-all"
+                style={{
+                  background: "rgba(255,255,255,0.04)",
+                  border: "1px solid #302840",
+                  color: "#e8e0f0",
+                  fontFamily: "Inter, sans-serif",
+                }}
+                onFocus={(e) => { e.currentTarget.style.borderColor = "#ff2d78"; }}
+                onBlur={(e) => { e.currentTarget.style.borderColor = "#302840"; }}
+                placeholder="Search threads…"
+                value={threadSearch}
+                onChange={(e) => setThreadSearch(e.target.value)}
+              />
+            </div>
+          </div>
+
+          {/* Thread list */}
+          <nav className="flex-1 space-y-0.5 px-2 overflow-y-auto">
+            {filteredThreads.length === 0 ? (
+              <p className="text-center text-xs py-4" style={{ color: "#5a5068" }}>No threads found</p>
+            ) : filteredThreads.map((thread) => {
+              const isActive = thread.id === activeThread?.id;
+              return (
+                <button
+                  key={thread.id}
+                  onClick={() => { onSelectThread(thread.id); setDrawerOpen(false); }}
+                  className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left transition-all"
+                  style={{
+                    background: isActive ? "rgba(30,30,48,0.8)" : "transparent",
+                    borderLeft: isActive ? "3px solid #00ffcc" : "3px solid transparent",
+                    color: isActive ? "#00ffcc" : "#a098b0",
+                    fontWeight: isActive ? 700 : 400,
+                    fontFamily: "Inter, sans-serif",
+                    fontSize: "0.82rem",
+                  }}
+                >
+                  <span className="material-symbols-outlined text-[16px]" style={{ color: isActive ? "#00ffcc" : "#5a5068" }}>
+                    folder_shared
+                  </span>
+                  <span className="truncate">{thread.title}</span>
+                </button>
+              );
+            })}
+          </nav>
+
+          {/* User card */}
+          <div className="px-4 pt-4 mt-auto" style={{ borderTop: "1px solid rgba(48,40,64,0.4)" }}>
+            <div className="flex items-center gap-3">
+              <div
+                className="w-9 h-9 rounded-full flex items-center justify-center font-bold text-sm flex-shrink-0"
+                style={{ background: "#b3004e", color: "#ffe0ec", boxShadow: "0 0 10px rgba(255,45,120,0.3)" }}
+              >
+                {user?.email?.[0]?.toUpperCase() ?? "U"}
+              </div>
+              <div className="overflow-hidden">
+                <p className="text-xs font-semibold truncate" style={{ fontFamily: "Space Grotesk, sans-serif", color: "#e8e0f0" }}>
+                  {user?.email ?? "Signed in"}
+                </p>
+                <button
+                  onClick={onLogout}
+                  className="text-[10px] transition-colors hover:underline"
+                  style={{ color: "#ff4444", fontFamily: "Space Grotesk, sans-serif" }}
+                >
+                  Sign out
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      {/* ── Top App Bar ── */}
+      <header
+        className="fixed top-0 w-full z-30 flex items-center justify-between px-4"
+        style={{
+          height: 50,
+          background: "rgba(10,10,18,0.92)",
+          borderBottom: "1px solid rgba(48,40,64,0.6)",
+          backdropFilter: "blur(16px)",
+        }}
+      >
+        <div className="flex items-center gap-2.5">
+          <button
+            onClick={() => setDrawerOpen(true)}
+            className="rounded-full p-1.5 transition-all active:scale-90 hover:bg-white/5"
+          >
+            <span className="material-symbols-outlined text-[22px]" style={{ color: "#ff2d78" }}>menu</span>
+          </button>
+          <span
+            className="font-bold text-base tracking-tight"
+            style={{ color: "#ff2d78", fontFamily: "Sora, sans-serif", textShadow: "0 0 10px rgba(255,45,120,0.5)" }}
+          >
+            SharedMemory
+          </span>
+          {activeThread && (
+            <div
+              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full"
+              style={{ background: "rgba(30,30,48,0.7)", border: "1px solid rgba(48,40,64,0.8)" }}
+            >
+              <span className="w-1.5 h-1.5 rounded-full" style={{ background: "#00ffcc" }} />
+              <span className="text-[10px] truncate" style={{ color: "#a098b0", fontFamily: "Space Grotesk, sans-serif", maxWidth: 100 }}>
+                {activeThread.title}
+              </span>
+            </div>
+          )}
+        </div>
+        <button
+          onClick={() => setShowModal(true)}
+          className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10px] font-bold transition-all active:scale-95 uppercase tracking-wider hover:brightness-110"
+          style={{
+            background: "rgba(255,45,120,0.1)",
+            border: "1px solid rgba(255,45,120,0.3)",
+            color: "#ff2d78",
+            fontFamily: "Space Grotesk, sans-serif",
+          }}
+        >
+          <span className="material-symbols-outlined text-[14px]">add</span>
+          Thread
+        </button>
+      </header>
+
+      {/* ── Main content ── */}
+      <main
+        className="pt-[50px] px-3 pb-8"
+        style={{
+          maxWidth: 480,
+          margin: "0 auto",
+          width: "100%",
+        }}
+      >
+        {/* Error/Success banners */}
+        {displayError && (
+          <div className="mt-2 px-3 py-2 rounded-xl text-xs" style={{ background: "rgba(255,68,68,0.08)", color: "#ff6b6b", border: "1px solid rgba(255,68,68,0.2)" }}>
+            {displayError}
+          </div>
+        )}
+        {localSuccess && (
+          <div className="mt-2 px-3 py-2 rounded-xl text-xs" style={{ background: "rgba(0,255,204,0.07)", color: "#00ffcc", border: "1px solid rgba(0,255,204,0.2)" }}>
+            {localSuccess}
+          </div>
+        )}
+
+        {/* Toolbar row */}
+        <section className="mt-3 flex items-center gap-2 flex-wrap">
+          <button
+            onClick={onToggleCapture}
+            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-xs font-bold transition-all active:scale-95"
+            style={{ ...pill(isCapturingEnabled), fontFamily: "Space Grotesk, sans-serif" }}
+          >
+            {isCapturingEnabled && (
+              <span className="w-1.5 h-1.5 rounded-full pulse-dot" style={{ background: "#00ffcc" }} />
+            )}
+            Auto-Capture {isCapturingEnabled ? "ON" : "OFF"}
+          </button>
+          <button
+            onClick={onRefresh}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs transition-all hover:bg-white/5 active:scale-95"
+            style={{ background: "rgba(20,20,34,0.5)", border: "1px solid #302840", color: "#a098b0", fontFamily: "Space Grotesk, sans-serif" }}
+          >
+            <span className="material-symbols-outlined text-[14px]">refresh</span>
+            Refresh
+          </button>
+          <button
+            onClick={onFlushQueue}
+            className="flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs transition-all hover:bg-white/5 active:scale-95"
+            style={{ background: "rgba(20,20,34,0.5)", border: "1px solid #302840", color: "#a098b0", fontFamily: "Space Grotesk, sans-serif" }}
+          >
+            <span className="material-symbols-outlined text-[14px]">sync</span>
+            Sync {queueLength > 0 && <span style={{ color: "#ff2d78" }}>({queueLength})</span>}
+          </button>
+
+          {/* Capture Manual Selection button */}
+          <button
+            onClick={onCaptureSelection}
+            className="ml-auto flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold transition-all active:scale-95 hover:brightness-110"
+            style={{
+              background: "#ff2d78",
+              color: "#fff",
+              fontFamily: "Space Grotesk, sans-serif",
+              boxShadow: "0 0 12px rgba(255,45,120,0.4)",
+            }}
+          >
+            <span className="material-symbols-outlined text-[14px]">add</span>
+            Save Text
+          </button>
+        </section>
+
+        {/* ── Rolling Summary ── */}
+        {activeThread && (
+          <GlassCard className="mt-3 p-4 relative overflow-hidden transition-all">
+            {/* pink glow */}
+            <div
+              className="absolute right-0 top-0 pointer-events-none"
+              style={{ width: 80, height: 80, background: "rgba(255,45,120,0.12)", filter: "blur(28px)", marginRight: -20, marginTop: -20 }}
+            />
+            <div className="flex items-center justify-between mb-2">
+              <div className="flex items-center gap-1.5">
+                <span className="material-symbols-outlined text-[16px]" style={{ color: "#ff2d78" }}>article</span>
+                <h2 className="font-bold text-sm" style={{ fontFamily: "Sora, sans-serif", color: "#e8e0f0" }}>Rolling Summary</h2>
+              </div>
+              <div className="flex items-center gap-2">
+                <div className="flex items-center gap-1">
+                  <span className="w-1.5 h-1.5 rounded-full pulse-dot" style={{ background: "#00ffcc" }} />
+                  <span className="text-[9px] uppercase tracking-widest" style={{ color: "#5a5068", fontFamily: "Space Grotesk, sans-serif" }}>Live</span>
+                </div>
+                {summary?.summary_text && (
+                  <button
+                    onClick={() => onInsert(`[Thread Summary — ${activeThread.title}]\n\n${summary.summary_text}\n\n---\nWith this context in mind, please help me with:`)}
+                    className="flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold transition-all active:scale-90 hover:brightness-110"
+                    style={{
+                      background: "rgba(255,45,120,0.12)",
+                      border: "1px solid rgba(255,45,120,0.3)",
+                      color: "#ff2d78",
+                      fontFamily: "Space Grotesk, sans-serif",
+                    }}
+                  >
+                    <span className="material-symbols-outlined text-[12px]">arrow_outward</span>
+                    Insert
+                  </button>
+                )}
+              </div>
+            </div>
+            {summary?.summary_text ? (
+              <div
+                className="cursor-pointer group"
+                onClick={() => setSummaryExpanded(!summaryExpanded)}
+              >
+                <p
+                  className={`text-xs leading-relaxed transition-all ${summaryExpanded ? "" : "line-clamp-3"}`}
+                  style={{ color: "#a098b0", fontFamily: "Inter, sans-serif" }}
+                >
+                  {summary.summary_text}
+                </p>
+                {summary.summary_text.length > 150 && (
+                  <div className="mt-1 flex justify-center">
+                    <span className="material-symbols-outlined text-[16px] text-gray-500 group-hover:text-primary transition-colors">
+                      {summaryExpanded ? "expand_less" : "expand_more"}
+                    </span>
+                  </div>
+                )}
+                {summary.key_topics && summary.key_topics.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {summary.key_topics.map((topic) => (
+                      <span
+                        key={topic}
+                        className="px-1.5 py-0.5 text-[9px] font-bold tracking-wider uppercase"
+                        style={{ background: "#28283e", border: "1px solid #302840", borderRadius: "0.25rem", color: "#a098b0", fontFamily: "Space Grotesk, sans-serif" }}
+                      >
+                        {topic}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ) : (
+              <p className="text-xs" style={{ color: "#5a5068", fontFamily: "Inter, sans-serif" }}>
+                Start capturing to generate a summary…
+              </p>
+            )}
+          </GlassCard>
+        )}
+
+        {/* ── Memories ── */}
+        {activeThread && (
+          <section className="mt-4">
+            {/* Memories header row */}
+            <div className="flex items-center gap-2 mb-2">
+              <span className="material-symbols-outlined text-[18px]" style={{ color: "#ff2d78" }}>bookmark</span>
+              <h2 className="font-bold text-sm" style={{ fontFamily: "Sora, sans-serif", color: "#e8e0f0" }}>Memories</h2>
+              <span className="text-[10px]" style={{ color: "#5a5068", fontFamily: "Space Grotesk, sans-serif" }}>{memories.length}</span>
+
+              {/* Select-all custom checkbox */}
+              {memories.length > 0 && (
+                <div 
+                  className="flex items-center gap-1.5 ml-1 cursor-pointer transition-opacity hover:opacity-80" 
+                  onClick={onToggleSelectAll}
+                  title={allSelected ? "Deselect all" : "Select all"}
+                >
+                  <CustomCheckbox checked={allSelected} onChange={onToggleSelectAll} />
+                  <span className="text-[9px] uppercase tracking-wider" style={{ color: "#5a5068", fontFamily: "Space Grotesk, sans-serif" }}>
+                    All
+                  </span>
+                </div>
+              )}
+
+              {/* Insert selected memories */}
+              {selectedMemoryIds.size > 0 && (
+                <button
+                  onClick={onInsertMemories}
+                  className="ml-auto flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold transition-all active:scale-90 hover:brightness-110"
+                  style={{
+                    background: "rgba(0,255,204,0.1)",
+                    border: "1px solid rgba(0,255,204,0.25)",
+                    color: "#00ffcc",
+                    fontFamily: "Space Grotesk, sans-serif",
+                  }}
+                >
+                  <span className="material-symbols-outlined text-[12px]">arrow_outward</span>
+                  Insert ({selectedMemoryIds.size})
+                </button>
+              )}
+            </div>
+
+            {/* Memory search */}
+            <div className="relative mb-3">
+              <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[15px]" style={{ color: "#5a5068" }}>search</span>
+              <input
+                className="w-full rounded-xl py-2 pl-8 pr-3 text-xs focus:outline-none transition-all"
+                style={{
+                  background: "rgba(20,20,34,0.6)",
+                  border: "1px solid #302840",
+                  color: "#e8e0f0",
+                  fontFamily: "Inter, sans-serif",
+                }}
+                onFocus={(e) => { e.currentTarget.style.borderColor = "#ff2d78"; e.currentTarget.style.boxShadow = "0 0 8px rgba(255,45,120,0.15)"; }}
+                onBlur={(e) => { e.currentTarget.style.borderColor = "#302840"; e.currentTarget.style.boxShadow = "none"; }}
+                placeholder="Search memories…"
+                value={searchQuery}
+                onChange={(e) => onSearch(e.target.value)}
+              />
+            </div>
+
+            {memories.length === 0 ? (
+              <GlassCard className="p-6 text-center">
+                <span className="material-symbols-outlined text-[32px] mb-2 block" style={{ color: "#302840" }}>memory</span>
+                <p className="text-xs" style={{ color: "#5a5068", fontFamily: "Inter, sans-serif" }}>No memories yet. Start capturing!</p>
+              </GlassCard>
+            ) : (
+              <div className="space-y-2">
+                {memories.map((memory) => {
+                  const selected = selectedMemoryIds.has(memory.id);
+                  const isExpanded = expandedMemories.has(memory.id);
+                  return (
+                    <GlassCard
+                      key={memory.id}
+                      className="p-3 transition-all cursor-pointer group"
+                      onClick={() => toggleMemoryExpanded(memory.id)}
+                      style={{
+                        border: selected ? "1px solid rgba(255,45,120,0.35)" : "1px solid rgba(48,40,64,0.7)",
+                        background: selected ? "rgba(255,45,120,0.05)" : "rgba(20,20,34,0.65)",
+                      }}
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <CustomCheckbox checked={selected} onChange={() => onToggleMemory(memory.id)} />
+                        
+                        <div className="flex-1 min-w-0">
+                          <div className="flex items-start justify-between gap-1 mb-1">
+                            <h4 className="font-bold text-xs leading-snug pt-0.5" style={{ fontFamily: "Sora, sans-serif", color: "#e8e0f0" }}>
+                              {memory.title ?? "Memory"}
+                            </h4>
+                            <div className="flex items-center gap-1">
+                               <button
+                                onClick={(e) => { e.stopPropagation(); onInsert(`• ${memory.title}: ${memory.canonical_text ?? memory.selected_text}`); }}
+                                className="flex-shrink-0 flex items-center rounded p-1 transition-all hover:bg-white/10"
+                                style={{ color: "#5a5068" }}
+                                title="Insert into chat"
+                              >
+                                <span className="material-symbols-outlined text-[14px]">arrow_outward</span>
+                              </button>
+                            </div>
+                          </div>
+                          <p 
+                            className={`text-[11px] leading-relaxed transition-all ${isExpanded ? "" : "line-clamp-2"}`} 
+                            style={{ color: "#a098b0", fontFamily: "Inter, sans-serif" }}
+                          >
+                            {memory.selected_text}
+                          </p>
+                          {(memory.selected_text?.length ?? 0) > 100 && (
+                             <div className="mt-1 flex justify-center opacity-0 group-hover:opacity-100 transition-opacity">
+                                <span className="material-symbols-outlined text-[14px] text-primary transition-colors">
+                                  {isExpanded ? "expand_less" : "expand_more"}
+                                </span>
+                             </div>
+                          )}
+                        </div>
+                      </div>
+                    </GlassCard>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        )}
+
+        {/* Empty state — no thread */}
+        {!activeThread && threads.length > 0 && (
+          <div className="mt-10 text-center">
+            <span className="material-symbols-outlined text-[40px] block mb-3" style={{ color: "#302840" }}>folder_open</span>
+            <p className="text-xs mb-3" style={{ color: "#5a5068", fontFamily: "Inter, sans-serif" }}>Select a thread from the sidebar</p>
+            <button
+              onClick={() => setDrawerOpen(true)}
+              className="px-4 py-2 rounded-xl text-xs font-bold transition-all active:scale-95 hover:brightness-110"
+              style={{ background: "rgba(255,45,120,0.1)", border: "1px solid rgba(255,45,120,0.3)", color: "#ff2d78", fontFamily: "Space Grotesk, sans-serif" }}
+            >
+              Open Threads
+            </button>
+          </div>
+        )}
+      </main>
+    </div>
+  );
+}
