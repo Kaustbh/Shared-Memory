@@ -20,9 +20,6 @@ uvicorn app.main:app --reload
 4. Run the worker:
 
 ```bash
-celery -A app.workers.celery_app.celery_app worker --loglevel=info --workdir backend
-```
-```bash
 python.exe -m celery -A app.workers.celery_app.celery_app worker --loglevel=info --pool=solo
 ```
 
