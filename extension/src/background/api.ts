@@ -82,26 +82,45 @@ export async function logout(): Promise<void> {
   await setQueue([]);
 }
 
+// ---------------------------------------------------------------------------
+// Refresh mutex — ensures only one /auth/refresh call is in-flight at a time.
+// All parallel callers that hit a 401 simultaneously share the same Promise,
+// so we only send ONE refresh request to the backend instead of N.
+// ---------------------------------------------------------------------------
+let _refreshPromise: Promise<void> | null = null;
+
 async function refreshIfNeeded(): Promise<void> {
-  const settings = await getSettings();
-  const auth = await getAuth();
-  if (!auth || !settings.apiBaseUrl) {
-    return;
+  if (_refreshPromise) {
+    // Another caller is already refreshing — wait for it to finish.
+    return _refreshPromise;
   }
-  const response = await fetch(new URL("/api/v1/auth/refresh", settings.apiBaseUrl).toString(), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ refresh_token: auth.refreshToken }),
+
+  _refreshPromise = (async () => {
+    const settings = await getSettings();
+    const auth = await getAuth();
+    if (!auth || !settings.apiBaseUrl) {
+      return;
+    }
+    const response = await fetch(new URL("/api/v1/auth/refresh", settings.apiBaseUrl).toString(), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: auth.refreshToken }),
+    });
+    if (!response.ok) {
+      throw new Error(await response.text());
+    }
+    const tokenPair = (await response.json()) as TokenPair;
+    await setAuth({
+      accessToken: tokenPair.access_token,
+      refreshToken: tokenPair.refresh_token,
+      user: tokenPair.user,
+    });
+  })().finally(() => {
+    // Release the mutex regardless of success or failure.
+    _refreshPromise = null;
   });
-  if (!response.ok) {
-    throw new Error(await response.text());
-  }
-  const tokenPair = (await response.json()) as TokenPair;
-  await setAuth({
-    accessToken: tokenPair.access_token,
-    refreshToken: tokenPair.refresh_token,
-    user: tokenPair.user,
-  });
+
+  return _refreshPromise;
 }
 
 async function authorizedFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -120,7 +139,7 @@ async function authorizedFetch<T>(path: string, init: RequestInit = {}): Promise
   if (response.status === 401) {
     if (auth?.refreshToken) {
       try {
-        await refreshIfNeeded();
+        await refreshIfNeeded(); // serialized via mutex
       } catch {
         await setAuth(null);
         throw new Error("Authentication expired");

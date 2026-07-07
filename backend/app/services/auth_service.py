@@ -48,65 +48,97 @@ class AuthService:
         user = self.db.scalar(select(User).where(User.email == email))
         if user is None or user.password_hash is None or not verify_password(payload.password, user.password_hash):
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid credentials")
-        access_token, refresh_token = self.issue_session(user, user_agent=user_agent, ip_address=ip_address)
+
+        # Find any existing active session for this exact device fingerprint.
+        # Rotating it in-place on login prevents duplicate rows across re-logins.
+        existing = self.db.scalar(
+            select(UserSession).where(
+                UserSession.user_id == user.id,
+                UserSession.user_agent == user_agent,
+                UserSession.ip_address == ip_address,
+                UserSession.revoked_at.is_(None),
+            )
+        )
+
+        access_token, refresh_token = self.issue_session(
+            user,
+            user_agent=user_agent,
+            ip_address=ip_address,
+            existing_session=existing,  # None → INSERT, existing row → UPDATE in-place
+        )
+        self.db.commit()
         self._audit(user.id, "login", {"user_agent": user_agent, "ip_address": ip_address})
         return user, access_token, refresh_token
 
-    def issue_session(self, user: User, user_agent: str | None = None, ip_address: str | None = None) -> tuple[str, str]:
-        refresh_token = create_refresh_token()
-        
-        # Upsert pattern: Try to find an existing session for this device
-        # session = self.db.scalar(
-        #     select(UserSession).where(
-        #         UserSession.user_id == user.id,
-        #         UserSession.user_agent == user_agent,
-        #         UserSession.ip_address == ip_address
-        #     )
-        # )
 
-        session = self.db.scalar(
-            select(UserSession).where(
-                UserSession.user_id == user.id,
-            )
-        )
-        
-        if session:
-            # Update the existing session in-place
-            session.refresh_token_hash = hash_token(refresh_token)
-            session.expires_at = utcnow() + timedelta(days=self.settings.refresh_token_expire_days)
-            session.revoked_at = None
+    def issue_session(
+        self,
+        user: User,
+        user_agent: str | None = None,
+        ip_address: str | None = None,
+        existing_session: UserSession | None = None,
+    ) -> tuple[str, str]:
+        """Create or rotate a session.
+
+        If ``existing_session`` is provided the row is updated in-place (true
+        upsert on a known primary key — no table scan, no race condition).
+        Otherwise a brand-new row is inserted (first login on a new device).
+        """
+        new_token = create_refresh_token()
+        new_hash = hash_token(new_token)
+        new_expiry = utcnow() + timedelta(days=self.settings.refresh_token_expire_days)
+
+        if existing_session is not None:
+            # Atomic in-place update: touches exactly one row by PK.
+            existing_session.refresh_token_hash = new_hash
+            existing_session.expires_at = new_expiry
+            existing_session.revoked_at = None
+            existing_session.user_agent = user_agent
+            existing_session.ip_address = ip_address
         else:
-            # Insert a new session
-            session = UserSession(
+            existing_session = UserSession(
                 user_id=user.id,
-                refresh_token_hash=hash_token(refresh_token),
+                refresh_token_hash=new_hash,
                 user_agent=user_agent,
                 ip_address=ip_address,
-                expires_at=utcnow() + timedelta(days=self.settings.refresh_token_expire_days),
+                expires_at=new_expiry,
             )
-            self.db.add(session)
-            
-        self.db.commit()
+            self.db.add(existing_session)
+
+        self.db.flush()  # write to DB inside the current transaction
         access_token = create_access_token(
             subject=str(user.id),
             secret_key=self.settings.secret_key,
             expires_delta=timedelta(minutes=self.settings.access_token_expire_minutes),
         )
-        return access_token, refresh_token
+        return access_token, new_token
 
     def refresh(self, refresh_token: str, user_agent: str | None = None, ip_address: str | None = None) -> tuple[User, str, str]:
         token_hash = hash_token(refresh_token)
-        session = self.db.scalar(select(UserSession).where(UserSession.refresh_token_hash == token_hash))
-        if session is None or session.revoked_at is not None or session.expires_at <= utcnow():
+
+        # Lock the row for update to prevent concurrent refreshes from racing.
+        session = self.db.scalar(
+            select(UserSession)
+            .where(
+                UserSession.refresh_token_hash == token_hash,
+                UserSession.revoked_at.is_(None),
+            )
+            .with_for_update(skip_locked=True)  # concurrent refresh → 401, not corruption
+        )
+        if session is None or session.expires_at <= utcnow():
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid refresh token")
 
         user = self.db.get(User, session.user_id)
         if user is None:
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
 
-        session.revoked_at = utcnow()
-        self.db.flush()
-        access_token, new_refresh_token = self.issue_session(user, user_agent=user_agent, ip_address=ip_address)
+        # Rotate: reuse the exact same row (atomic upsert by PK)
+        access_token, new_refresh_token = self.issue_session(
+            user,
+            user_agent=user_agent,
+            ip_address=ip_address,
+            existing_session=session,  # <- key: update THIS row, not some random one
+        )
         self.db.commit()
         return user, access_token, new_refresh_token
 

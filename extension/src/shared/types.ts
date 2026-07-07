@@ -31,17 +31,11 @@ export interface Memory {
   id: string;
   thread_id: string;
   user_id: string;
-  memory_type: string;
-  subtype: string | null;
   title: string;
   canonical_text: string;
-  embedding_text: string;
   structured_payload_json: Record<string, unknown> | null;
   normalized_text: string;
-  confidence: number;
-  source_type: string;
   status: string;
-  importance_score: number;
   first_seen_at: string;
   last_updated_at: string;
   current_version: number;
