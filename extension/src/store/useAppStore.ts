@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { browser } from "../shared/browser";
-import type { BackgroundState, Memory, Thread, ThreadSummary, User } from "../shared/types";
+import type { BackgroundState, Memory, Thread, ThreadSummary, User, StoredQueueItem } from "../shared/types";
 
 interface AppState {
   apiBaseUrl: string;
@@ -8,7 +8,7 @@ interface AppState {
   user: User | null;
   threads: Thread[];
   activeThreadId: string | null;
-  queueLength: number;
+  queue: StoredQueueItem[];
   memories: Memory[];
   summary: ThreadSummary | null;
   searchQuery: string;
@@ -25,7 +25,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   user: null,
   threads: [],
   activeThreadId: null,
-  queueLength: 0,
+  queue: [],
   memories: [],
   summary: null,
   searchQuery: "",
@@ -44,7 +44,7 @@ export const useAppStore = create<AppState>((set, get) => ({
           user: state.user,
           threads: state.threads,
           activeThreadId: state.activeThreadId,
-          queueLength: state.queueLength,
+          queue: state.queue,
           loading: false,
           error: null,
         });

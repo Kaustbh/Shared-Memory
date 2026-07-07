@@ -30,7 +30,7 @@ function App() {
     user,
     threads,
     activeThreadId,
-    queueLength,
+    queue,
     memories,
     summary,
     loading,
@@ -171,10 +171,19 @@ function App() {
       if (!tab?.id) {
         throw new Error("No active tab");
       }
-      const selectionResponse = await browser.tabs.sendMessage(tab.id, { type: "selection/current" });
+      let selectionResponse;
+      try {
+        selectionResponse = await browser.tabs.sendMessage(tab.id, { type: "selection/current" });
+      } catch (connErr: any) {
+        const msg = connErr?.message ?? "";
+        if (msg.includes("invalidated") || msg.includes("Receiving end") || msg.includes("establish connection")) {
+          throw new Error("Page needs a refresh — please reload the ChatGPT/Claude tab and try again.");
+        }
+        throw connErr;
+      }
       const selectedText = selectionResponse?.text?.trim() ?? "";
       if (!selectedText) {
-        throw new Error("No selected text found");
+        throw new Error("No selected text found. Select some text on the page first.");
       }
       if (!activeThreadId) {
         throw new Error("Select a thread first");
@@ -204,7 +213,16 @@ function App() {
       const tabs = await browser.tabs.query({ active: true, currentWindow: true });
       const tab = tabs[0];
       if (!tab?.id) throw new Error("No active tab found");
-      const response = await browser.tabs.sendMessage(tab.id, { type: "insertion/insert", text });
+      let response;
+      try {
+        response = await browser.tabs.sendMessage(tab.id, { type: "insertion/insert", text });
+      } catch (connErr: any) {
+        const msg = connErr?.message ?? "";
+        if (msg.includes("invalidated") || msg.includes("Receiving end") || msg.includes("establish connection")) {
+          throw new Error("Page needs a refresh — please reload the ChatGPT/Claude tab and try again.");
+        }
+        throw connErr;
+      }
       if (!response?.ok) throw new Error(response?.error ?? "Insert failed");
       setLocalSuccess("Context inserted into chat!");
     } catch (error) {
@@ -266,7 +284,7 @@ function App() {
       activeThreadId={activeThreadId}
       memories={memories}
       summary={summary}
-      queueLength={queueLength}
+      queue={queue}
       isCapturingEnabled={isCapturingEnabled}
       loading={loading}
       error={error}

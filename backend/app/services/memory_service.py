@@ -161,13 +161,13 @@ class MemoryService:
                 decision = "duplicate"
                 similar_memories = [exact_match]
             else:
-                vector = self.embeddings.encode([candidate.embedding_text])[0]
+                vector = self.embeddings.encode([candidate.normalized_text])[0]
                 similar_memories = self.find_similar_memories(thread_id, vector)
                 decision = self.decide_candidate(candidate, similar_memories)
             if decision in {"duplicate", "ignore"}:
                 continue
             if vector is None:
-                vector = self.embeddings.encode([candidate.embedding_text])[0]
+                vector = self.embeddings.encode([candidate.normalized_text])[0]
             memory = self._upsert_memory(thread_id, user_id, candidate, vector, source_selection_id, similar_memories, decision)
             stored.append(memory)
         return stored

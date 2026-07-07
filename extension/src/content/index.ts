@@ -10,6 +10,45 @@ let scanTimer: number | undefined;
 let userJustSentPrompt = false;
 let isCapturingEnabled = false;
 let lastConvIdForToggle: string | null = null;
+let contextInvalidated = false;
+
+/**
+ * Returns true if the extension context is still valid.
+ * After an extension reload/update, `browser.runtime.id` becomes undefined
+ * in the orphaned content script. We use this to gate ALL runtime calls.
+ */
+function isContextValid(): boolean {
+  try {
+    return !!browser.runtime?.id;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Safely send a message to the service worker.
+ * Returns null instead of throwing if the context is invalidated.
+ */
+async function safeSendMessage(message: object): Promise<any> {
+  if (!isContextValid()) {
+    contextInvalidated = true;
+    return null;
+  }
+  try {
+    return await browser.runtime.sendMessage(message);
+  } catch (err: any) {
+    // "Extension context invalidated" or "Could not establish connection"
+    if (
+      err?.message?.includes("Extension context invalidated") ||
+      err?.message?.includes("Could not establish connection") ||
+      err?.message?.includes("Receiving end does not exist")
+    ) {
+      contextInvalidated = true;
+      return null;
+    }
+    throw err;
+  }
+}
 
 window.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && !e.shiftKey) {
@@ -47,7 +86,7 @@ async function captureSnapshot(snapshot: ConversationSnapshot): Promise<void> {
   }
   lastSnapshotKey = key;
   try {
-    const response = await browser.runtime.sendMessage({
+    const response = await safeSendMessage({
       type: "capture/turn",
       payload: {
         thread_id: activeThreadId,
@@ -74,7 +113,7 @@ async function captureSnapshot(snapshot: ConversationSnapshot): Promise<void> {
 }
 
 async function getActiveThreadId(): Promise<string | null> {
-  const response = await browser.runtime.sendMessage({ type: "state/get" });
+  const response = await safeSendMessage({ type: "state/get" });
   if (response?.ok && response.state) {
     return response.state.activeThreadId ?? null;
   }
@@ -82,6 +121,9 @@ async function getActiveThreadId(): Promise<string | null> {
 }
 
 function scan(): void {
+  // Stop processing entirely if the extension was reloaded
+  if (contextInvalidated) return;
+
   const snapshot = adapter.getLatestSnapshot();
   if (!snapshot) {
     return;
@@ -123,6 +165,11 @@ function observePage(): void {
 }
 
 browser.runtime.onMessage.addListener(async (message: { type: string; text?: string }) => {
+  // If context is invalidated, return a graceful error instead of crashing
+  if (contextInvalidated) {
+    return { ok: false, error: "Content script context invalidated. Please refresh the page." };
+  }
+
   if (message.type === "selection/current") {
     return { ok: true, text: adapter.getSelectionText() };
   }

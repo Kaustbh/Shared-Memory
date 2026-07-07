@@ -1,5 +1,5 @@
 import { browser } from "./browser";
-import type { ApiSettings, TokenPair, User, Thread } from "./types";
+import type { ApiSettings, TokenPair, User, Thread, StoredQueueItem } from "./types";
 
 const KEYS = {
   settings: "settings",
@@ -15,17 +15,16 @@ export interface StoredAuth {
   user: User;
 }
 
-export interface StoredQueueItem {
-  id: string;
-  kind: "turn" | "selection";
-  payload: unknown;
-  createdAt: string;
-  attempts: number;
-}
+/** Production URL — configured via environment variables.
+ * We fall back to this so users never have to configure the backend URL manually.
+ * If a stored value exists (dev override), it takes priority. */
+const PRODUCTION_API_URL = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
 
 export async function getSettings(): Promise<ApiSettings> {
   const result = await browser.storage.local.get(KEYS.settings);
-  return (result[KEYS.settings] as ApiSettings | undefined) ?? { apiBaseUrl: "" };
+  const stored = result[KEYS.settings] as ApiSettings | undefined;
+  const apiBaseUrl = stored?.apiBaseUrl?.trim() || PRODUCTION_API_URL;
+  return { apiBaseUrl };
 }
 
 export async function setSettings(settings: ApiSettings): Promise<void> {

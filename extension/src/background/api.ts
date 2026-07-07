@@ -1,6 +1,6 @@
 import { browser } from "../shared/browser";
 import type { TokenPair, Thread, ThreadSummary, Memory, BackgroundState } from "../shared/types";
-import { getAuth, getSettings, setAuth, setSettings, setThreads, getThreads, getQueue, setQueue, StoredQueueItem, getActiveThreadId, setActiveThreadId } from "../shared/storage";
+import { getAuth, getSettings, setAuth, setSettings, setThreads, getThreads, getQueue, setQueue, getActiveThreadId, setActiveThreadId } from "../shared/storage";
 
 function normalizeApiBaseUrl(rawApiBaseUrl: string): string {
   const value = rawApiBaseUrl.trim();
@@ -213,7 +213,7 @@ export async function enqueueEvent(kind: "turn" | "selection", payload: unknown)
 
 export async function flushQueue(): Promise<{ processed: number; failed: number }> {
   const queue = await getQueue();
-  const remaining: StoredQueueItem[] = [];
+  const remaining: any[] = [];
   let processed = 0;
   let failed = 0;
 
@@ -251,6 +251,6 @@ export async function buildState(): Promise<BackgroundState> {
     refreshToken: auth?.refreshToken ?? null,
     threads,
     activeThreadId,
-    queueLength: queue.length,
+    queue,
   };
 }

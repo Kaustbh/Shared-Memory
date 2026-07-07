@@ -57,6 +57,14 @@ export interface ApiSettings {
   apiBaseUrl: string;
 }
 
+export interface StoredQueueItem {
+  id: string;
+  kind: "turn" | "selection";
+  payload: any;
+  createdAt: string;
+  attempts: number;
+}
+
 export interface BackgroundState {
   apiBaseUrl: string;
   authenticated: boolean;
@@ -65,6 +73,6 @@ export interface BackgroundState {
   refreshToken: string | null;
   threads: Thread[];
   activeThreadId: string | null;
-  queueLength: number;
+  queue: StoredQueueItem[];
 }
 

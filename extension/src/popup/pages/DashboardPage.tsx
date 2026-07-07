@@ -1,6 +1,8 @@
 import React, { useState } from "react";
-import type { Memory, Thread, ThreadSummary } from "../../shared/types";
+import type { Memory, Thread, ThreadSummary, StoredQueueItem } from "../../shared/types";
 import { CreateThreadModal } from "../components/CreateThreadModal";
+import { QueuedEventsSheet } from "../components/QueuedEventsSheet";
+import { ErrorBoundary } from "../components/ErrorBoundary";
 
 interface DashboardPageProps {
   user: { email: string } | null;
@@ -9,7 +11,7 @@ interface DashboardPageProps {
   activeThreadId: string | null;
   memories: Memory[];
   summary: ThreadSummary | null;
-  queueLength: number;
+  queue: StoredQueueItem[];
   isCapturingEnabled: boolean;
   loading: boolean;
   error: string | null;
@@ -83,9 +85,10 @@ export function DashboardPage({
   user,
   threads,
   activeThread,
+  activeThreadId,
   memories,
   summary,
-  queueLength,
+  queue,
   isCapturingEnabled,
   loading,
   error,
@@ -106,12 +109,23 @@ export function DashboardPage({
 }: DashboardPageProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [showModal, setShowModal] = useState(false);
+  const [queueSheetOpen, setQueueSheetOpen] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
   const [threadSearch, setThreadSearch] = useState("");
   const [memorySearch, setMemorySearch] = useState("");
   
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [expandedMemories, setExpandedMemories] = useState<Set<string>>(new Set());
+
+  function getRelativeTime(dateString: string): string {
+    const timeMs = new Date(dateString).getTime();
+    const deltaMins = Math.max(0, Math.round((Date.now() - timeMs) / 60000));
+    if (deltaMins < 60) return `${deltaMins} min ago`;
+    const deltaHours = Math.floor(deltaMins / 60);
+    if (deltaHours < 24) return `${deltaHours} hr ago`;
+    const deltaDays = Math.floor(deltaHours / 24);
+    return `${deltaDays} d ago`;
+  }
 
   const filteredThreads = threads.filter((t) =>
     t.title.toLowerCase().includes(threadSearch.toLowerCase())
@@ -373,7 +387,7 @@ export function DashboardPage({
             style={{ background: "rgba(20,20,34,0.5)", border: "1px solid #302840", color: "#a098b0", fontFamily: "Space Grotesk, sans-serif" }}
           >
             <span className="material-symbols-outlined text-[14px]">sync</span>
-            Sync {queueLength > 0 && <span style={{ color: "#ff2d78" }}>({queueLength})</span>}
+            Sync {queue.length > 0 && <span style={{ color: "#ff2d78" }}>({queue.length})</span>}
           </button>
 
           {/* Capture Manual Selection button */}
@@ -391,6 +405,26 @@ export function DashboardPage({
             Save Text
           </button>
         </section>
+
+        {/* Queued Events Pill */}
+        {queue.length > 0 && (
+          <div className="mt-2 flex">
+            <button
+              onClick={() => setQueueSheetOpen(true)}
+              className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-full text-[11px] font-bold transition-all active:scale-95 hover:brightness-110"
+              style={{
+                background: "rgba(20,30,40,0.6)",
+                border: "1px solid rgba(0,255,204,0.2)",
+                color: "#00ffcc",
+                fontFamily: "Space Grotesk, sans-serif",
+                boxShadow: "0 0 10px rgba(0,255,204,0.1)",
+              }}
+            >
+              <span className="w-1.5 h-1.5 rounded-full pulse-dot" style={{ background: "#00ffcc" }} />
+              {queue.length} Queued Event{queue.length === 1 ? "" : "s"}
+            </button>
+          </div>
+        )}
 
         {/* ── Rolling Summary ── */}
         {activeThread && (
@@ -604,6 +638,18 @@ export function DashboardPage({
           </div>
         )}
       </main>
+
+      {/* ── Queued Events Bottom Sheet ── */}
+      {queueSheetOpen && (
+        <ErrorBoundary fallback={<div className="fixed inset-0 z-50 bg-red-900 text-white p-4">Error loading queue. Check console.</div>}>
+          <QueuedEventsSheet
+            queue={queue}
+            threads={threads}
+            activeThreadId={activeThreadId}
+            onClose={() => setQueueSheetOpen(false)}
+          />
+        </ErrorBoundary>
+      )}
     </div>
   );
 }

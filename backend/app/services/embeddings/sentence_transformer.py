@@ -23,19 +23,27 @@
 #         vectors = self._model().encode(texts, normalize_embeddings=True)
 #         return [vector.tolist() for vector in vectors]
 
-
 from __future__ import annotations
-
+import os
 from functools import lru_cache
-from typing import Any  # Import Any to replace the missing type hints
-
+from typing import Any
 from app.core.config import Settings
+
+# Detect if we are in the cloud (Render) or running locally
+IS_RENDER = os.getenv("RENDER", "false").lower() == "true"
+
+if not IS_RENDER:
+    # Only import the heavy machine learning library on your local laptop worker
+    from sentence_transformers import SentenceTransformer
+else:
+    SentenceTransformer = None
 
 
 @lru_cache(maxsize=4)
 def load_model(model_name: str) -> Any:
-    # Safely return None or a mock identifier since the library is removed
-    return None
+    if IS_RENDER or SentenceTransformer is None:
+        return None
+    return SentenceTransformer(model_name)
 
 
 class EmbeddingService:
@@ -46,6 +54,11 @@ class EmbeddingService:
         return load_model(self.settings.embedding_model_name)
 
     def encode(self, texts: list[str]) -> list[list[float]]:
-        # Mock production response: Generates a valid 384-dimension vector for each input text
-        # This keeps your database inserts working flawlessly without needing the AI library
-        return [[0.0] * 384 for _ in texts]
+        # Guard rail: This code block should never execute on Render anyway
+        if IS_RENDER:
+            raise RuntimeError("Embeddings should only be processed by the local Celery worker!")
+            
+        # Your actual, real vector embedding generation on your laptop
+        vectors = self._model().encode(texts, normalize_embeddings=True)
+        return [vector.tolist() for vector in vectors]
+
