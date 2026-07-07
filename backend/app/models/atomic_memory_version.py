@@ -12,7 +12,6 @@ class AtomicMemoryVersion(UUIDMixin, TimestampMixin, Base):
     memory_id: Mapped[object] = mapped_column(UUID(as_uuid=True), ForeignKey("atomic_memories.id", ondelete="cascade"), nullable=False, index=True)
     version_number: Mapped[int] = mapped_column(Integer, nullable=False)
     canonical_text: Mapped[str] = mapped_column(Text, nullable=False)
-    embedding_text: Mapped[str] = mapped_column(Text, nullable=False)
     structured_payload_json: Mapped[dict | None] = mapped_column(JSONB, nullable=True)
     change_type: Mapped[str] = mapped_column(String(32), nullable=False)
 

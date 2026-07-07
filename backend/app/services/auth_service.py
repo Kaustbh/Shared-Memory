@@ -54,14 +54,38 @@ class AuthService:
 
     def issue_session(self, user: User, user_agent: str | None = None, ip_address: str | None = None) -> tuple[str, str]:
         refresh_token = create_refresh_token()
-        session = UserSession(
-            user_id=user.id,
-            refresh_token_hash=hash_token(refresh_token),
-            user_agent=user_agent,
-            ip_address=ip_address,
-            expires_at=utcnow() + timedelta(days=self.settings.refresh_token_expire_days),
+        
+        # Upsert pattern: Try to find an existing session for this device
+        # session = self.db.scalar(
+        #     select(UserSession).where(
+        #         UserSession.user_id == user.id,
+        #         UserSession.user_agent == user_agent,
+        #         UserSession.ip_address == ip_address
+        #     )
+        # )
+
+        session = self.db.scalar(
+            select(UserSession).where(
+                UserSession.user_id == user.id,
+            )
         )
-        self.db.add(session)
+        
+        if session:
+            # Update the existing session in-place
+            session.refresh_token_hash = hash_token(refresh_token)
+            session.expires_at = utcnow() + timedelta(days=self.settings.refresh_token_expire_days)
+            session.revoked_at = None
+        else:
+            # Insert a new session
+            session = UserSession(
+                user_id=user.id,
+                refresh_token_hash=hash_token(refresh_token),
+                user_agent=user_agent,
+                ip_address=ip_address,
+                expires_at=utcnow() + timedelta(days=self.settings.refresh_token_expire_days),
+            )
+            self.db.add(session)
+            
         self.db.commit()
         access_token = create_access_token(
             subject=str(user.id),
