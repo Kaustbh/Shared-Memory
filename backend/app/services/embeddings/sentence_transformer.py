@@ -43,7 +43,7 @@ else:
 def load_model(model_name: str) -> Any:
     if IS_RENDER or SentenceTransformer is None:
         return None
-    return SentenceTransformer(model_name)
+    return SentenceTransformer(model_name, device='cpu')
 
 
 class EmbeddingService:
