@@ -111,15 +111,45 @@ function createClaudeAdapter(): SiteAdapter {
     );
   }
 
-  function getAssistantNodes(): Element[] {
-    // From actual Claude HTML: assistant content is in `.standard-markdown` divs
-    // data-testid="assistant-message" is NOT present in Claude's current DOM
-    const byClass = Array.from(document.querySelectorAll(".standard-markdown"));
-    if (byClass.length > 0) return byClass;
-    // Fallbacks for potential future DOM changes
-    const byTestId = Array.from(document.querySelectorAll('[data-testid="assistant-message"]'));
-    if (byTestId.length > 0) return byTestId;
+  function getAssistantTurnElements(): Element[] {
+    // Strategy 1: data-is-streaming containers (most reliable per-turn wrapper)
+    const streamingContainers = Array.from(
+      document.querySelectorAll('[data-is-streaming]'),
+    );
+    if (streamingContainers.length > 0) {
+      return streamingContainers;
+    }
+
+    // Strategy 2: data-testid="assistant-message"
+    const byTestId = Array.from(
+      document.querySelectorAll('[data-testid="assistant-message"]'),
+    );
+    if (byTestId.length > 0) {
+      return byTestId;
+    }
+
+    // Strategy 3: top-level .standard-markdown (exclude nested ones)
+    const allMarkdown = Array.from(document.querySelectorAll(".standard-markdown"));
+    const topLevel = allMarkdown.filter(
+      (el) => !el.parentElement?.closest(".standard-markdown")
+    );
+    if (topLevel.length > 0) {
+      return topLevel;
+    }
+
+    // Final fallback
     return Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
+  }
+
+  function extractReplyText(container: Element): string {
+    // Prefer the rendered markdown content over raw container text
+    // (avoids picking up UI chrome like thinking-process labels if possible)
+    const markdownEl = container.querySelector(".standard-markdown");
+    if (markdownEl) {
+      return markdownEl.textContent?.trim() ?? "";
+    }
+    // For assistant-message or fallback containers, use direct textContent
+    return container.textContent?.trim() ?? "";
   }
 
   return {
@@ -135,16 +165,17 @@ function createClaudeAdapter(): SiteAdapter {
       const promptNodes = Array.from(
         document.querySelectorAll('[data-testid="user-message"]'),
       );
-      const replyNodes = getAssistantNodes();
+      const assistantTurns = getAssistantTurnElements();
 
       const prompt = promptNodes.at(-1);
-      const reply = replyNodes.at(-1);
+      const replyTurn = assistantTurns.at(-1);
 
-      if (!prompt || !reply) {
+      if (!prompt || !replyTurn) {
         return null;
       }
       const promptText = textFromNode(prompt);
-      const replyText = textFromNode(reply);
+      const replyText = extractReplyText(replyTurn);
+      
       if (!promptText || !replyText) {
         return null;
       }
