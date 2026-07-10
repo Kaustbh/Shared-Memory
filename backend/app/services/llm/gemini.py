@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import random
 from dataclasses import dataclass
 from typing import Any
 
@@ -18,8 +19,19 @@ class GeminiResponse:
 class GeminiClient:
     def __init__(self, settings: Settings):
         self.settings = settings
-        if self.settings.gemini_api_key:
-            genai.configure(api_key=self.settings.gemini_api_key)
+
+         # Collect all valid, non-empty keys into a list
+        self.api_keys = [
+            key for key in [
+                self.settings.gemini_api_key1,
+                self.settings.gemini_api_key2,
+                self.settings.gemini_api_key3
+            ] if key.strip()
+        ]
+
+        selected_key = random.choice(self.api_keys)
+        if selected_key:
+            genai.configure(api_key=selected_key)
 
     def generate(self, system_prompt: str, user_prompt: str, temperature: float = 0.2) -> GeminiResponse:
         if not self.settings.gemini_api_key:

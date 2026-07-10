@@ -43,7 +43,9 @@ class Settings(BaseSettings):
     database_url: str
     redis_url: str
     sentry_dsn: str = ""
-    gemini_api_key: str = ""
+    gemini_api_key1: str = ""
+    gemini_api_key2: str = ""
+    gemini_api_key3: str = ""
     gemini_model_name: str = "gemini-2.5-flash"
     embedding_model_name: str = "all-MiniLM-L6-v2"
     embedding_dimension: int = 384
