@@ -34,7 +34,7 @@ class GeminiClient:
             genai.configure(api_key=selected_key)
 
     def generate(self, system_prompt: str, user_prompt: str, temperature: float = 0.2) -> GeminiResponse:
-        if not self.settings.gemini_api_key:
+        if not self.api_keys:
             raise RuntimeError("GEMINI_API_KEY is not configured")
 
         model = genai.GenerativeModel(

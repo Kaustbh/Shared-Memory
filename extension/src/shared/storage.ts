@@ -15,10 +15,7 @@ export interface StoredAuth {
   user: User;
 }
 
-/** Production URL — configured via environment variables.
- * We fall back to this so users never have to configure the backend URL manually.
- * If a stored value exists (dev override), it takes priority. */
-const PRODUCTION_API_URL = import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000";
+const PRODUCTION_API_URL = import.meta.env.VITE_API_BASE_URL;
 
 export async function getSettings(): Promise<ApiSettings> {
   const result = await browser.storage.local.get(KEYS.settings);
