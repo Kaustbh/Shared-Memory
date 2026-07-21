@@ -153,6 +153,7 @@ class MemoryService:
             vector: list[float] | None = None
             exact_match = self.db.scalar(
                 select(AtomicMemory)
+                .where(AtomicMemory.user_id == user_id)
                 .where(AtomicMemory.thread_id == thread_id)
                 .where(AtomicMemory.status == "active")
                 .where(AtomicMemory.normalized_text == candidate.normalized_text)
@@ -162,7 +163,7 @@ class MemoryService:
                 similar_memories = [exact_match]
             else:
                 vector = self.embeddings.encode([candidate.normalized_text])[0]
-                similar_memories = self.find_similar_memories(thread_id, vector)
+                similar_memories = self.find_similar_memories(user_id, thread_id, vector)
                 decision = self.decide_candidate(candidate, similar_memories)
             if decision in {"duplicate", "ignore"}:
                 continue
@@ -172,11 +173,12 @@ class MemoryService:
             stored.append(memory)
         return stored
 
-    def find_similar_memories(self, thread_id: UUID, query_vector: list[float], limit: int = 5) -> list[AtomicMemory]:
+    def find_similar_memories(self, user_id: UUID, thread_id: UUID, query_vector: list[float], limit: int = 5) -> list[AtomicMemory]:
         distance = MemoryEmbedding.vector.cosine_distance(query_vector)
         stmt = (
             select(AtomicMemory)
             .join(MemoryEmbedding, MemoryEmbedding.memory_id == AtomicMemory.id)
+            .where(AtomicMemory.user_id == user_id)
             .where(AtomicMemory.thread_id == thread_id)
             .where(AtomicMemory.status == "active")
             .order_by(distance)
