@@ -33,6 +33,9 @@ class MemoryCandidate:
 
 
 class MemoryService:
+    SIMILARITY_DUPLICATE_THRESHOLD = 0.95
+    SIMILARITY_NEW_THRESHOLD = 0.80
+
     def __init__(self, db: Session, settings: Settings):
         self.db = db
         self.settings = settings
@@ -149,8 +152,14 @@ class MemoryService:
     def compare_and_store(self, thread_id: UUID, user_id: UUID, source_selection_id: UUID | None, candidates: list[MemoryCandidate]) -> list[AtomicMemory]:
         self.db.scalar(select(MemoryThread).where(MemoryThread.id == thread_id).with_for_update())
         stored: list[AtomicMemory] = []
-        for candidate in candidates:
-            vector: list[float] | None = None
+        
+        # Phase 1: Algorithmic Routing
+        batch_for_llm: list[tuple[int, MemoryCandidate, list[tuple[AtomicMemory, float]]]] = []
+        decisions: dict[int, str] = {}
+        candidate_vectors: dict[int, list[float]] = {}
+        candidate_similar: dict[int, list[AtomicMemory]] = {}
+        
+        for idx, candidate in enumerate(candidates):
             exact_match = self.db.scalar(
                 select(AtomicMemory)
                 .where(AtomicMemory.user_id == user_id)
@@ -159,24 +168,54 @@ class MemoryService:
                 .where(AtomicMemory.normalized_text == candidate.normalized_text)
             )
             if exact_match is not None:
-                decision = "duplicate"
-                similar_memories = [exact_match]
-            else:
-                vector = self.embeddings.encode([candidate.normalized_text])[0]
-                similar_memories = self.find_similar_memories(user_id, thread_id, vector)
-                decision = self.decide_candidate(candidate, similar_memories)
-            if decision in {"duplicate", "ignore"}:
+                decisions[idx] = "duplicate"
                 continue
+                
+            vector = self.embeddings.encode([candidate.normalized_text])[0]
+            candidate_vectors[idx] = vector
+            
+            similar = self.find_similar_memories(user_id, thread_id, vector)
+            if not similar:
+                decisions[idx] = "new_memory"
+                candidate_similar[idx] = []
+                continue
+                
+            candidate_similar[idx] = [mem for mem, score in similar]
+            highest_score = similar[0][1]
+            
+            if highest_score > self.SIMILARITY_DUPLICATE_THRESHOLD:
+                decisions[idx] = "duplicate"
+            elif highest_score < self.SIMILARITY_NEW_THRESHOLD:
+                decisions[idx] = "new_memory"
+            else:
+                batch_for_llm.append((idx, candidate, similar))
+
+        # Phase 2: Batch LLM Decision
+        if batch_for_llm:
+            batch_decisions = self.decide_candidates_batch(batch_for_llm)
+            decisions.update(batch_decisions)
+            
+        # Phase 3: Storage
+        for idx, candidate in enumerate(candidates):
+            decision = decisions.get(idx, "ignore")
+            if decision in {"duplicate", "ignore", "contradiction"}:
+                continue
+                
+            vector = candidate_vectors.get(idx)
             if vector is None:
                 vector = self.embeddings.encode([candidate.normalized_text])[0]
+                
+            similar_memories = candidate_similar.get(idx, [])
+            
             memory = self._upsert_memory(thread_id, user_id, candidate, vector, source_selection_id, similar_memories, decision)
             stored.append(memory)
+            
         return stored
 
-    def find_similar_memories(self, user_id: UUID, thread_id: UUID, query_vector: list[float], limit: int = 5) -> list[AtomicMemory]:
+    def find_similar_memories(self, user_id: UUID, thread_id: UUID, query_vector: list[float], limit: int = 5) -> list[tuple[AtomicMemory, float]]:
         distance = MemoryEmbedding.vector.cosine_distance(query_vector)
         stmt = (
-            select(AtomicMemory)
+            select(AtomicMemory, distance.label("distance"))
             .join(MemoryEmbedding, MemoryEmbedding.memory_id == AtomicMemory.id)
             .where(AtomicMemory.user_id == user_id)
             .where(AtomicMemory.thread_id == thread_id)
@@ -184,7 +223,51 @@ class MemoryService:
             .order_by(distance)
             .limit(limit)
         )
-        return self.db.scalars(stmt).all()
+        results = self.db.execute(stmt).all()
+        return [(memory, max(0.0, 1.0 - float(dist or 0.0))) for memory, dist in results]
+
+    def decide_candidates_batch(self, batch: list[tuple[int, MemoryCandidate, list[tuple[AtomicMemory, float]]]]) -> dict[int, str]:
+        if not batch:
+            return {}
+        system_prompt = (
+            "You classify multiple candidate atomic memories against existing memories in a single batch.\n"
+            "Return strict JSON object mapping candidate ID (string) to decision.\n"
+            "Allowed decisions: new_memory, update_existing, merge, contradiction, ignore.\n"
+            "Do NOT return duplicate, we handle exact duplicates prior. Choose new_memory if unrelated."
+        )
+        user_prompt_data = {}
+        for idx, candidate, existing in batch:
+            user_prompt_data[str(idx)] = {
+                "candidate": candidate.__dict__,
+                "existing_memories": [
+                    {
+                        "id": str(memory.id),
+                        "title": memory.title,
+                        "canonical_text": memory.canonical_text,
+                        "similarity_score": score
+                    }
+                    for memory, score in existing
+                ]
+            }
+            
+        try:
+            response = self.llm.generate(system_prompt, json.dumps(user_prompt_data, ensure_ascii=False), temperature=0.1)
+            results = {}
+            if isinstance(response.json_data, dict):
+                for k, v in response.json_data.items():
+                    decision = str(v).strip().lower()
+                    if decision in {"new_memory", "update_existing", "merge", "contradiction", "ignore"}:
+                        results[int(k)] = decision
+                    else:
+                        results[int(k)] = "new_memory"
+            
+            # Fill missing with new_memory safely
+            for idx, _, _ in batch:
+                if idx not in results:
+                    results[idx] = "new_memory"
+            return results
+        except Exception:
+            return {idx: "new_memory" for idx, _, _ in batch}
 
     def decide_candidate(self, candidate: MemoryCandidate, existing: list[AtomicMemory]) -> str:
         system_prompt = (
