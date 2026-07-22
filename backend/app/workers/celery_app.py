@@ -16,6 +16,7 @@ celery_app.conf.update(
     result_serializer="json",
     timezone="UTC",
     enable_utc=True,
+    broker_connection_retry_on_startup=True,
     **({
         "broker_use_ssl": _ssl_conf,
         "redis_backend_use_ssl": _ssl_conf,

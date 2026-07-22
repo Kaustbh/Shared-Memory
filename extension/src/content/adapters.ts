@@ -42,6 +42,9 @@ export function createAdapter(): SiteAdapter {
   if (site === "chatgpt") {
     return createChatGPTAdapter();
   }
+  if (site === "gemini") {
+    return createGeminiAdapter();
+  }
   return createFallbackAdapter();
 }
 
@@ -212,6 +215,72 @@ function createClaudeAdapter(): SiteAdapter {
   };
 }
 
+function createGeminiAdapter(): SiteAdapter {
+  return {
+    site: "gemini",
+    matches() {
+      return true;
+    },
+    getConversationId() {
+      const match = window.location.pathname.match(/\/app\/([^/?#]+)/);
+      return match ? match[1] : window.location.pathname || null;
+    },
+    getLatestSnapshot() {
+      const promptNodes = Array.from(document.querySelectorAll('.user-query-bubble-with-background .query-text'));
+      const replyNodes = Array.from(document.querySelectorAll('message-content'));
+
+      const prompt = promptNodes.at(-1);
+      const replyTurn = replyNodes.at(-1);
+
+      if (!prompt || !replyTurn) {
+        return null;
+      }
+
+      const promptText = textFromNode(prompt);
+      const markdownEl = replyTurn.querySelector(".markdown");
+      const replyText = markdownEl ? textFromNode(markdownEl) : textFromNode(replyTurn);
+
+      if (!promptText || !replyText) {
+        return null;
+      }
+      if (promptText === replyText) {
+        return null;
+      }
+
+      const isStreaming = Boolean(
+        document.querySelector('button[aria-label*="Stop"]') ||
+        document.querySelector('button[aria-label*="stop"]') ||
+        document.querySelector('mat-icon[data-mat-icon-name="stop"]')
+      );
+
+      return {
+        site: "gemini",
+        sourceUrl: window.location.href,
+        sourceConversationId: this.getConversationId(),
+        promptText,
+        replyText,
+        promptHash: `${promptText.length}:${promptText.slice(0, 128)}`,
+        replyHash: `${replyText.length}:${replyText.slice(0, 128)}`,
+        isPartial: isStreaming,
+        captureMethod: "dom_observer",
+      };
+    },
+    getSelectionText() {
+      return window.getSelection()?.toString().trim() ?? "";
+    },
+    async insertText(text: string) {
+      const composer = composerElement();
+      if (!composer) return;
+      if (composer instanceof HTMLTextAreaElement) {
+        composer.value = `${composer.value}${text}`;
+        composer.dispatchEvent(new Event("input", { bubbles: true }));
+        return;
+      }
+      composer.focus();
+      document.execCommand("insertText", false, text);
+    },
+  };
+}
 
 function createFallbackAdapter(): SiteAdapter {
   return {

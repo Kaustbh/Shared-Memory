@@ -74,19 +74,33 @@ function App() {
       useAppStore.setState({ summary: null, memories: [] });
       return;
     }
+    
+    // Clear previous thread's data immediately to prevent ghosting
+    useAppStore.setState({ summary: null, memories: [] });
+    setSelectedMemoryIds(new Set());
+
     void browser.runtime.sendMessage({ type: "thread/summary", threadId: activeThreadId }).then((response) => {
       if (response?.ok && response.result) {
         useAppStore.setState({ summary: response.result as ThreadSummary });
+      } else {
+        useAppStore.setState({ summary: null });
       }
-    }).catch(() => undefined);
+    }).catch(() => {
+      useAppStore.setState({ summary: null });
+    });
+    
     void browser.runtime.sendMessage({ type: "thread/memories", threadId: activeThreadId }).then((response) => {
       if (response?.ok && response.result) {
         const loaded = response.result as Memory[];
         useAppStore.setState({ memories: loaded });
         // Default: all memories selected
         setSelectedMemoryIds(new Set(loaded.map((m) => m.id)));
+      } else {
+        useAppStore.setState({ memories: [] });
       }
-    }).catch(() => undefined);
+    }).catch(() => {
+      useAppStore.setState({ memories: [] });
+    });
   }, [activeThreadId]);
 
 

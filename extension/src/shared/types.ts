@@ -1,4 +1,4 @@
-export type SiteName = "chatgpt" | "claude" | "unknown";
+export type SiteName = "chatgpt" | "claude" | "gemini" | "unknown";
 
 export interface User {
   id: string;
