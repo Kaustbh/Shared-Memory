@@ -7,6 +7,9 @@ export function detectSite(hostname: string): SiteName {
   if (hostname.includes("claude.ai")) {
     return "claude";
   }
+  if (hostname.includes("gemini.google.com")) {
+    return "gemini";
+  }
   return "unknown";
 }
 

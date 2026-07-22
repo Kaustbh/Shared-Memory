@@ -9,7 +9,6 @@ let lastSelectionKey = "";
 let scanTimer: number | undefined;
 let userJustSentPrompt = false;
 let isCapturingEnabled = false;
-let lastConvIdForToggle: string | null = null;
 let contextInvalidated = false;
 
 /**
@@ -127,12 +126,6 @@ function scan(): void {
   const snapshot = adapter.getLatestSnapshot();
   if (!snapshot) {
     return;
-  }
-
-  // Reset capturing to false if we navigate to a new chat (SPA routing)
-  if (snapshot.sourceConversationId !== lastConvIdForToggle) {
-    isCapturingEnabled = false;
-    lastConvIdForToggle = snapshot.sourceConversationId;
   }
 
   if (!isCapturingEnabled) return;
