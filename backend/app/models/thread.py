@@ -17,7 +17,7 @@ class MemoryThread(UUIDMixin, TimestampMixin, Base):
     user = relationship("User", back_populates="threads")
     source_links = relationship("ThreadSourceLink", back_populates="thread", cascade="all, delete-orphan")
     turns = relationship("ChatTurn", back_populates="thread", cascade="all, delete-orphan")
-    summaries = relationship("ThreadSummary", back_populates="thread", cascade="all, delete-orphan")
+    summary = relationship("ThreadSummary", back_populates="thread", uselist=False, cascade="all, delete-orphan")
     selections = relationship("ManualSelection", back_populates="thread", cascade="all, delete-orphan")
     memories = relationship("AtomicMemory", back_populates="thread", cascade="all, delete-orphan")
 

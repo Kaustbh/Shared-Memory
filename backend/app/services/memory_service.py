@@ -43,9 +43,7 @@ class MemoryService:
         self.llm = GeminiClient(settings)
 
     def get_latest_summary(self, thread_id: UUID) -> ThreadSummary | None:
-        return self.db.scalar(
-            select(ThreadSummary).where(ThreadSummary.thread_id == thread_id).order_by(desc(ThreadSummary.version))
-        )
+        return self.db.scalar(select(ThreadSummary).where(ThreadSummary.thread_id == thread_id))
 
     def update_thread_summary(self, thread: MemoryThread) -> ThreadSummary:
         thread = self.db.scalar(select(MemoryThread).where(MemoryThread.id == thread.id).with_for_update()) or thread
@@ -85,12 +83,11 @@ class MemoryService:
             summary = ThreadSummary(thread_id=thread.id, summary_text=summary_text, version=1)
             self.db.add(summary)
         else:
-            summary = ThreadSummary(
-                thread_id=thread.id,
-                summary_text=summary_text,
-                version=latest_summary.version + 1,
-            )
+            latest_summary.summary_text = summary_text
+            latest_summary.version += 1
+            summary = latest_summary
             self.db.add(summary)
+            
         self.db.commit()
         self.db.refresh(summary)
         return summary
