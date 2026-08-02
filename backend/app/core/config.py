@@ -3,7 +3,6 @@ from importlib.util import find_spec
 from typing import List
 from urllib.parse import quote
 
-from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -37,10 +36,10 @@ class Settings(BaseSettings):
     environment: str = "local"
     debug: bool = False
     api_prefix: str = "/api/v1"
-    secret_key: str = Field(min_length=16)
-    access_token_expire_minutes: int = 15
-    refresh_token_expire_days: int = 30
     database_url: str
+    supabase_jwt_secret: str
+    supabase_url: str
+    supabase_anon_key: str
     redis_url: str
     sentry_dsn: str = ""
     gemini_api_key1: str = ""
@@ -50,7 +49,7 @@ class Settings(BaseSettings):
     embedding_model_name: str = "all-MiniLM-L6-v2"
     embedding_dimension: int = 384
     gemini_timeout_seconds: int = 60
-    default_cors_origins: str = "http://localhost:5173"
+    default_cors_origins: str = ""
 
     @property
     def cors_origins(self) -> List[str]:
@@ -63,6 +62,18 @@ class Settings(BaseSettings):
     @property
     def sqlalchemy_database_url(self) -> str:
         return normalize_database_url(self.database_url)
+
+    @property
+    def supabase_auth_issuer(self) -> str:
+        return f"{self.supabase_url.rstrip('/')}/auth/v1"
+
+    @property
+    def supabase_jwks_url(self) -> str:
+        return f"{self.supabase_auth_issuer}/.well-known/jwks.json"
+
+    @property
+    def supabase_user_url(self) -> str:
+        return f"{self.supabase_auth_issuer}/user"
 
     @property
     def is_production(self) -> bool:

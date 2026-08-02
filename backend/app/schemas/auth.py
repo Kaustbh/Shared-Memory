@@ -25,8 +25,6 @@ class LogoutRequest(BaseModel):
 
 class UserRead(Timestamped):
     id: UUID
-    auth_provider: str
-    auth_provider_user_id: str
     email: str | None
     plan: str
 

@@ -1,7 +1,7 @@
 import * as Sentry from "@sentry/browser";
 import { browser } from "../shared/browser";
 import type { MessageRequest, MessageResponse } from "../shared/messages";
-import { buildState, createThread, enqueueEvent, flushQueue, getThreadMemories, getThreadSummary, listThreads, login, logout, register, saveApiSettings, searchMemories, selectThread } from "./api";
+import { buildState, createThread, enqueueEvent, flushQueue, getThreadMemories, getThreadSummary, listThreads, logout, saveApiSettings, searchMemories, selectThread, signInWithGoogle, signInWithPassword, signUp } from "./api";
 
 function normalizeApiOrigin(rawApiBaseUrl: string): string {
   const value = rawApiBaseUrl.trim();
@@ -50,9 +50,16 @@ browser.runtime.onMessage.addListener(async (message: MessageRequest): Promise<M
       case "settings/save":
         return { ok: true, state: await saveApiSettings(message.apiBaseUrl) };
       case "auth/register":
-        return { ok: true, tokenPair: await register(message.email, message.password), state: await buildState() };
+        return {
+          ok: true,
+          result: await signUp(message.email, message.password),
+          state: await buildState(),
+          text: "Check your email to confirm your account.",
+        };
       case "auth/login":
-        return { ok: true, tokenPair: await login(message.email, message.password), state: await buildState() };
+        return { ok: true, result: await signInWithPassword(message.email, message.password), state: await buildState(), text: "Logged in." };
+      case "auth/google":
+        return { ok: true, result: await signInWithGoogle(), state: await buildState(), text: "Logged in with Google." };
       case "auth/logout":
         await logout();
         return { ok: true, state: await buildState() };

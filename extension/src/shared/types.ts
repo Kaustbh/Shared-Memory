@@ -2,8 +2,6 @@ export type SiteName = "chatgpt" | "claude" | "gemini" | "unknown";
 
 export interface User {
   id: string;
-  auth_provider: string;
-  auth_provider_user_id: string;
   email: string | null;
   plan: string;
   created_at: string;

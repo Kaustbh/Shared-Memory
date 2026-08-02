@@ -84,7 +84,7 @@ For every piece of text captured (a "Manual Selection" or a "Chat Turn"):
 ## 🛡️ Security & Privacy
 
 * **Application-Level Data Boundaries:** While Postgres RLS is not used natively (due to connection pooling limitations), the backend strictly enforces data boundaries at the application level. Every database query, specifically pgvector similarity searches, explicitly filters by `AtomicMemory.user_id == current_user.id`. Global vector searches are mathematically impossible.
-* **Token Interceptors & Mutex:** The extension uses JWT Auth. If the short-lived access token expires, the extension traps the `401 Unauthorized` error, uses a mutex lock to fire a single `/auth/refresh` request, and transparently replays the failed request without bothering the user.
+* **Supabase Auth Sessions:** The extension uses Supabase Auth for email/password and Google OAuth. The background worker persists the Supabase session in extension storage, refreshes it through Supabase when needed, and sends the Supabase access token to the backend as a bearer token.
 * **Database Locking:** To prevent concurrent Celery workers from overwriting memories in the same thread simultaneously, the backend utilizes Postgres `SELECT ... FOR UPDATE` row-level locks, serializing operations per-thread.
 
 ---
@@ -100,9 +100,7 @@ For every piece of text captured (a "Manual Selection" or a "Chat Turn"):
 ## 🔌 Core API Endpoints
 
 ### Auth
-* `POST /api/v1/auth/register` - Create user
-* `POST /api/v1/auth/login` - Authenticate & get JWT tokens
-* `POST /api/v1/auth/refresh` - Refresh access token
+* `GET /api/v1/auth/me` - Return the current app user resolved from the Supabase bearer token
 
 ### Capture
 * `POST /api/v1/capture/turns` - Ingest automated chat logs
@@ -144,4 +142,4 @@ python.exe -m celery -A app.workers.celery_app.celery_app worker --loglevel=info
 - Set `GEMINI_API_KEY` before enabling extraction and summarization.
 - Use the Alembic migration in `backend/alembic/versions/0001_initial.py` as the starting schema.
 - If your Supabase password contains special characters like `@`, percent-encode it in `DATABASE_URL` or let the app normalize it from the raw URL.
-- `SECRET_KEY` must be a long random value, not the placeholder from `.env.example`.
+- Set `SUPABASE_URL` and `SUPABASE_ANON_KEY` so the backend can verify Supabase JWTs against the Auth service when needed.

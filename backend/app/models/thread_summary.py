@@ -13,5 +13,5 @@ class ThreadSummary(UUIDMixin, TimestampMixin, Base):
     summary_text: Mapped[str] = mapped_column(Text, nullable=False)
     version: Mapped[int] = mapped_column(Integer, nullable=False, default=1)
 
-    thread = relationship("MemoryThread", back_populates="summaries")
+    thread = relationship("MemoryThread", back_populates="summary")
 

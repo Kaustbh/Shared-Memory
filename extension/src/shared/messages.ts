@@ -5,6 +5,7 @@ export type MessageRequest =
   | { type: "settings/save"; apiBaseUrl: string }
   | { type: "auth/register"; email: string; password: string }
   | { type: "auth/login"; email: string; password: string }
+  | { type: "auth/google" }
   | { type: "auth/logout" }
   | { type: "threads/list" }
   | { type: "threads/create"; title: string; description?: string }

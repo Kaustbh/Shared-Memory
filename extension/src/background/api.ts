@@ -1,6 +1,30 @@
+import { type Session } from "@supabase/supabase-js";
 import { browser } from "../shared/browser";
-import type { TokenPair, Thread, ThreadSummary, Memory, BackgroundState } from "../shared/types";
-import { getAuth, getSettings, setAuth, setSettings, setThreads, getThreads, getQueue, setQueue, getActiveThreadId, setActiveThreadId } from "../shared/storage";
+import type { BackgroundState, Memory, Thread, ThreadSummary, User } from "../shared/types";
+import { getActiveThreadId, getAuth, getQueue, getSettings, setActiveThreadId, setAuth, setQueue, setSettings, setThreads, getThreads } from "../shared/storage";
+import {
+  completeSupabaseAuthRedirect,
+  getCurrentSession,
+  getSupabaseAuthRedirectUrl,
+  getSupabaseClient,
+  getSupabaseEmailRedirectUrl,
+  getVerifiedSession,
+  mapSessionToStoredUser,
+  verifySessionToken,
+} from "../shared/supabase";
+
+const AUTH_DEBUG_LOGS = true;
+
+function authLog(step: string, details?: Record<string, unknown>): void {
+  if (!AUTH_DEBUG_LOGS) {
+    return;
+  }
+  if (details) {
+    console.info(`[auth] ${step}`, details);
+    return;
+  }
+  console.info(`[auth] ${step}`);
+}
 
 function normalizeApiBaseUrl(rawApiBaseUrl: string): string {
   const value = rawApiBaseUrl.trim();
@@ -14,156 +38,236 @@ function normalizeApiBaseUrl(rawApiBaseUrl: string): string {
   return new URL(inferred).origin;
 }
 
+function authErrorMessage(error: unknown, fallback = "Authentication failed"): string {
+  if (error instanceof Error && error.message.trim()) {
+    return error.message;
+  }
+  if (typeof error === "object" && error && "message" in error) {
+    const message = String((error as { message?: unknown }).message ?? "").trim();
+    if (message) {
+      return message;
+    }
+  }
+  return fallback;
+}
+
+async function persistSessionState(session: Session | null, user?: User | null): Promise<void> {
+  if (!session) {
+    await setAuth(null);
+    return;
+  }
+
+  await setAuth({
+    accessToken: session.access_token,
+    refreshToken: session.refresh_token,
+    user: user ?? mapSessionToStoredUser(session),
+  });
+}
+
+async function clearSessionState(): Promise<void> {
+  const supabase = getSupabaseClient();
+  await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
+  await setAuth(null);
+}
+
+async function resolveSessionState(): Promise<{ session: Session | null; user: User | null }> {
+  const session = await getCurrentSession();
+  if (!session) {
+    await persistSessionState(null);
+    return { session: null, user: null };
+  }
+
+  await persistSessionState(session);
+  return { session, user: mapSessionToStoredUser(session) };
+}
+
+async function persistVerifiedSession(session: Session | null): Promise<{ session: Session | null; user: User | null }> {
+  if (!session) {
+    await persistSessionState(null);
+    return { session: null, user: null };
+  }
+
+  const user = await verifySessionToken(session);
+  await persistSessionState(session, user);
+  return { session, user };
+}
+
 export async function saveApiSettings(apiBaseUrl: string): Promise<BackgroundState> {
   const normalized = normalizeApiBaseUrl(apiBaseUrl);
   await setSettings({ apiBaseUrl: normalized });
   return buildState();
 }
 
-export async function register(email: string, password: string): Promise<TokenPair> {
-  const { apiBaseUrl } = await getSettings();
-  const response = await fetch(new URL("/api/v1/auth/register", apiBaseUrl).toString(), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
+export async function signUp(email: string, password: string): Promise<{ session: Session | null; user: User | null }> {
+  const supabase = getSupabaseClient();
+  authLog("signUp:start", { email: email.trim().toLowerCase() });
+  const response = await supabase.auth.signUp({
+    email: email.trim().toLowerCase(),
+    password,
+    options: {
+      emailRedirectTo: getSupabaseEmailRedirectUrl(),
+    },
   });
-  if (!response.ok) {
-    throw new Error(await response.text());
+  if (response.error) {
+    authLog("signUp:error", { message: response.error.message });
+    throw new Error(response.error.message);
   }
-  const tokenPair = (await response.json()) as TokenPair;
-  await setAuth({
-    accessToken: tokenPair.access_token,
-    refreshToken: tokenPair.refresh_token,
-    user: tokenPair.user,
-  });
-  await setThreads([]);
-  await setActiveThreadId(null);
-  await setQueue([]);
-  return tokenPair;
+
+  const session = response.data.session ?? null;
+  if (!session) {
+    authLog("signUp:pending-verification");
+    await persistSessionState(null);
+    return { session: null, user: null };
+  }
+
+  const verified = await persistVerifiedSession(session);
+  authLog("signUp:verified", { userId: verified.user?.id });
+  return {
+    session: verified.session,
+    user: verified.user,
+  };
 }
 
-export async function login(email: string, password: string): Promise<TokenPair> {
-  const { apiBaseUrl } = await getSettings();
-  const response = await fetch(new URL("/api/v1/auth/login", apiBaseUrl).toString(), {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ email, password }),
+export async function signInWithPassword(email: string, password: string): Promise<{ session: Session | null; user: User | null }> {
+  const supabase = getSupabaseClient();
+  authLog("password-login:start", { email: email.trim().toLowerCase() });
+  const response = await supabase.auth.signInWithPassword({
+    email: email.trim().toLowerCase(),
+    password,
   });
-  if (!response.ok) {
-    throw new Error(await response.text());
+  if (response.error) {
+    authLog("password-login:error", { message: response.error.message });
+    throw new Error(response.error.message);
   }
-  const tokenPair = (await response.json()) as TokenPair;
-  await setAuth({
-    accessToken: tokenPair.access_token,
-    refreshToken: tokenPair.refresh_token,
-    user: tokenPair.user,
+
+  const session = response.data.session ?? null;
+  if (!session) {
+    authLog("password-login:no-session");
+    await persistSessionState(null);
+    return { session: null, user: null };
+  }
+
+  const verified = await persistVerifiedSession(session);
+  authLog("password-login:verified", { userId: verified.user?.id });
+  return {
+    session: verified.session,
+    user: verified.user,
+  };
+}
+
+export async function signInWithGoogle(): Promise<{ session: Session | null; user: User | null }> {
+  const supabase = getSupabaseClient();
+  const redirectTo = getSupabaseAuthRedirectUrl();
+  authLog("google:start", { redirectTo });
+  const { data, error } = await supabase.auth.signInWithOAuth({
+    provider: "google",
+    options: {
+      redirectTo,
+      skipBrowserRedirect: true,
+      queryParams: {
+        prompt: "select_account",
+      },
+    },
   });
-  await setThreads([]);
-  await setActiveThreadId(null);
-  await setQueue([]);
-  return tokenPair;
+
+  if (error) {
+    authLog("google:oauth-url-error", { message: error.message });
+    throw new Error(error.message);
+  }
+  if (!data.url) {
+    throw new Error("Unable to start Google sign-in");
+  }
+
+  authLog("google:oauth-url", { url: data.url });
+  let callbackUrl: string;
+  try {
+    callbackUrl = await browser.identity.launchWebAuthFlow({
+      url: data.url,
+      interactive: true,
+    });
+  } catch (error) {
+    authLog("google:launch-cancelled", { message: error instanceof Error ? error.message : String(error) });
+    throw new Error(authErrorMessage(error, "Google sign-in was cancelled"));
+  }
+
+  if (!callbackUrl) {
+    throw new Error("Google sign-in was cancelled");
+  }
+
+  authLog("google:callback", { callbackUrl });
+  const completed = await completeSupabaseAuthRedirect(callbackUrl);
+  if (!completed) {
+    throw new Error("Google sign-in did not return an authorization code or session tokens");
+  }
+
+  authLog("google:completed", {
+    userId: completed.user.id,
+    email: completed.user.email,
+    hasRefreshToken: Boolean(completed.session.refresh_token),
+    expiresAt: completed.session.expires_at,
+  });
+  await persistSessionState(completed.session, completed.user);
+  return {
+    session: completed.session,
+    user: completed.user,
+  };
 }
 
 export async function logout(): Promise<void> {
-  const settings = await getSettings();
-  const auth = await getAuth();
-  if (auth && settings.apiBaseUrl) {
-    await fetch(new URL("/api/v1/auth/logout", settings.apiBaseUrl).toString(), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({ refresh_token: auth.refreshToken }),
-    }).catch(() => undefined);
-  }
+  const supabase = getSupabaseClient();
+  await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
   await setAuth(null);
   await setThreads([]);
   await setActiveThreadId(null);
   await setQueue([]);
 }
 
-// ---------------------------------------------------------------------------
-// Refresh mutex — ensures only one /auth/refresh call is in-flight at a time.
-// All parallel callers that hit a 401 simultaneously share the same Promise,
-// so we only send ONE refresh request to the backend instead of N.
-// ---------------------------------------------------------------------------
-let _refreshPromise: Promise<void> | null = null;
-
-async function refreshIfNeeded(): Promise<void> {
-  if (_refreshPromise) {
-    // Another caller is already refreshing — wait for it to finish.
-    return _refreshPromise;
-  }
-
-  _refreshPromise = (async () => {
-    const settings = await getSettings();
-    const auth = await getAuth();
-    if (!auth || !settings.apiBaseUrl) {
-      return;
-    }
-    const response = await fetch(new URL("/api/v1/auth/refresh", settings.apiBaseUrl).toString(), {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ refresh_token: auth.refreshToken }),
-    });
-    if (!response.ok) {
-      throw new Error(await response.text());
-    }
-    const tokenPair = (await response.json()) as TokenPair;
-    await setAuth({
-      accessToken: tokenPair.access_token,
-      refreshToken: tokenPair.refresh_token,
-      user: tokenPair.user,
-    });
-  })().finally(() => {
-    // Release the mutex regardless of success or failure.
-    _refreshPromise = null;
-  });
-
-  return _refreshPromise;
-}
-
 async function authorizedFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
   const settings = await getSettings();
-  const auth = await getAuth();
+
   if (!settings.apiBaseUrl) {
     throw new Error("API base URL is not configured");
   }
+
+  const verified = await getVerifiedSession();
+  const session = verified?.session ?? null;
+  const accessToken = session?.access_token ?? null;
+  if (!accessToken) {
+    authLog("request:missing-session", { path });
+    throw new Error("Authentication expired");
+  }
+
+  if (verified?.session) {
+    await persistSessionState(verified.session, verified.user);
+  }
+
   const headers = new Headers(init.headers ?? {});
   headers.set("Content-Type", "application/json");
-  if (auth?.accessToken) {
-    headers.set("Authorization", `Bearer ${auth.accessToken}`);
-  }
+  headers.set("Authorization", `Bearer ${accessToken}`);
+
   const url = new URL(path, settings.apiBaseUrl).toString();
-  let response = await fetch(url, { ...init, headers });
+  authLog("request:start", { path, url });
+  const response = await fetch(url, { ...init, headers });
+
   if (response.status === 401) {
-    if (auth?.refreshToken) {
-      try {
-        await refreshIfNeeded(); // serialized via mutex
-      } catch {
-        await setAuth(null);
-        throw new Error("Authentication expired");
-      }
-      const refreshed = await getAuth();
-      if (!refreshed?.accessToken) {
-        await setAuth(null);
-        throw new Error("Authentication expired");
-      }
-      headers.set("Authorization", `Bearer ${refreshed.accessToken}`);
-      response = await fetch(url, { ...init, headers });
-    } else {
-      await setAuth(null);
-      throw new Error("Authentication expired");
-    }
+    authLog("request:401", { path });
+    await clearSessionState();
+    throw new Error("Authentication expired");
   }
+
   if (!response.ok) {
+    authLog("request:error", { path, status: response.status });
     throw new Error(await response.text());
   }
-  return (await response.json()) as T;
+
+  const text = await response.text();
+  return (text ? JSON.parse(text) : null) as T;
 }
+
 
 export async function listThreads(): Promise<Thread[]> {
   const threads = await authorizedFetch<Thread[]>("/api/v1/threads");
+  console.log("listThreads: threads:", threads);
   await setThreads(threads);
   return threads;
 }
@@ -243,12 +347,24 @@ export async function buildState(): Promise<BackgroundState> {
     getActiveThreadId(),
     getQueue(),
   ]);
+
+  const { session, user } = await resolveSessionState().catch(() => ({ session: null, user: null }));
+  const currentUser = session ? user ?? auth?.user ?? null : auth?.user ?? null;
+  const accessToken = session?.access_token ?? auth?.accessToken ?? null;
+  const refreshToken = session?.refresh_token ?? auth?.refreshToken ?? null;
+
+  authLog("state:build", {
+    authenticated: Boolean(accessToken),
+    userId: currentUser?.id ?? null,
+    hasRefreshToken: Boolean(refreshToken),
+  });
+
   return {
     apiBaseUrl: settings.apiBaseUrl,
-    authenticated: Boolean(auth?.accessToken),
-    user: auth?.user ?? null,
-    accessToken: auth?.accessToken ?? null,
-    refreshToken: auth?.refreshToken ?? null,
+    authenticated: Boolean(accessToken),
+    user: currentUser,
+    accessToken,
+    refreshToken,
     threads,
     activeThreadId,
     queue,

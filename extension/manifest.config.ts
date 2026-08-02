@@ -24,7 +24,7 @@ export default defineManifest({
     service_worker: "src/background/index.ts",
     type: "module",
   },
-  permissions: ["storage", "tabs", "scripting", "activeTab", "alarms"],
+  permissions: ["storage", "tabs", "scripting", "activeTab", "alarms", "identity"],
   host_permissions: ["https://chatgpt.com/*", "https://chat.openai.com/*", "https://claude.ai/*", "https://gemini.google.com/*"],
   content_scripts: [
     {

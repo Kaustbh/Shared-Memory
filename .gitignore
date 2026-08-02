@@ -35,6 +35,8 @@ htmlcov/
 # Dependency directories
 node_modules/
 jspm_packages/
+.agents
+skills-lock.json
 
 # Build outputs (Vite, Webpack, CRA, etc.)
 extension/dist/

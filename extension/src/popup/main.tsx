@@ -6,6 +6,7 @@ import { sha256Hex } from "../shared/hash";
 import "../styles/app.css";
 import { useAppStore } from "../store/useAppStore";
 import type { Memory, Thread, ThreadSummary } from "../shared/types";
+import { completeSupabaseAuthRedirect } from "../shared/supabase";
 import { AuthPage } from "./pages/AuthPage";
 import { WelcomePage } from "./pages/WelcomePage";
 import { DashboardPage } from "./pages/DashboardPage";
@@ -41,7 +42,40 @@ function App() {
   const [localSuccess, setLocalSuccess] = useState<string | null>(null);
   const [selectedMemoryIds, setSelectedMemoryIds] = useState<Set<string>>(new Set());
   const [isCapturingEnabled, setIsCapturingEnabled] = useState(false);
+  const [authCallbackHandled, setAuthCallbackHandled] = useState(false);
   const activeThread = useMemo(() => threads.find((thread) => thread.id === activeThreadId) ?? null, [threads, activeThreadId]);
+
+  useEffect(() => {
+    const currentUrl = window.location.href;
+    const url = new URL(currentUrl);
+    const hasOAuthCallback =
+      Boolean(url.searchParams.get("code")) ||
+      Boolean(url.searchParams.get("error")) ||
+      Boolean(url.searchParams.get("error_description")) ||
+      url.hash.includes("access_token=") ||
+      url.hash.includes("refresh_token=");
+
+    if (!hasOAuthCallback || authCallbackHandled) {
+      return;
+    }
+
+    setAuthCallbackHandled(true);
+    useAppStore.setState({ loading: true, error: null });
+
+    void (async () => {
+      try {
+        const completed = await completeSupabaseAuthRedirect(currentUrl);
+        if (completed) {
+          window.history.replaceState({}, document.title, window.location.pathname + window.location.search);
+        }
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "Unable to complete sign-in";
+        useAppStore.setState({ error: message });
+      } finally {
+        await refreshState();
+      }
+    })();
+  }, [authCallbackHandled, refreshState]);
 
   useEffect(() => {
     browser.tabs.query({ active: true, currentWindow: true }).then((tabs) => {
@@ -55,6 +89,16 @@ function App() {
   }, []);
 
   useEffect(() => {
+    const url = new URL(window.location.href);
+    const hasOAuthCallback =
+      Boolean(url.searchParams.get("code")) ||
+      Boolean(url.searchParams.get("error")) ||
+      Boolean(url.searchParams.get("error_description")) ||
+      url.hash.includes("access_token=") ||
+      url.hash.includes("refresh_token=");
+    if (hasOAuthCallback) {
+      return;
+    }
     void refreshState();
   }, [refreshState]);
 
