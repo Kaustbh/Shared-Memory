@@ -136,6 +136,11 @@ uvicorn app.main:app --reload
 python.exe -m celery -A app.workers.celery_app.celery_app worker --loglevel=info --pool=solo
 ```
 
+5. Alembic Version Upgrade
+```bash
+python.exe -m alembic upgrade head
+```
+
 ## Notes
 
 - The vector dimension is `384` for `all-MiniLM-L6-v2`.

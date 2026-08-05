@@ -16,6 +16,7 @@ export function AuthPage() {
   const [mode, setMode] = useState<"login" | "register">("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [localError, setLocalError] = useState<string | null>(null);
   const [localSuccess, setLocalSuccess] = useState<string | null>(null);
   const { error } = useAppStore();
@@ -126,31 +127,45 @@ export function AuthPage() {
                   className="bg-transparent border-none focus:ring-0 w-full font-body text-sm text-on-surface placeholder:text-outline/50"
                   id="password"
                   placeholder="••••••••••••"
-                  type="password"
+                  type={showPassword ? "text" : "password"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                 />
-                <button className="text-outline hover:text-primary transition-colors" type="button">
-                  <span className="material-symbols-outlined text-[18px]">visibility</span>
+                <button
+                  className="text-outline hover:text-primary transition-colors"
+                  type="button"
+                  onClick={() => setShowPassword((current) => !current)}
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                >
+                  <span className="material-symbols-outlined text-[18px]">{showPassword ? "visibility" : "visibility_off"}</span>
                 </button>
               </div>
             </div>
             <div className="flex flex-col gap-sm">
               <div className="flex items-center gap-sm px-unit">
-                <input className="w-4 h-4 rounded border-outline-variant bg-surface-container-low text-primary focus:ring-primary/40 focus:ring-offset-background" id="remember" type="checkbox" />
-                <label className="font-label text-[10px] text-on-surface-variant" htmlFor="remember">Keep me signed in</label>
+                {/* <input className="w-4 h-4 rounded border-outline-variant bg-surface-container-low text-primary focus:ring-primary/40 focus:ring-offset-background" id="remember" type="checkbox" />
+                <label className="font-label text-[10px] text-on-surface-variant" htmlFor="remember">Keep me signed in</label> */}
               </div>
               <button
                 className="group relative h-12 w-full bg-primary text-on-primary font-headline text-lg font-bold rounded-lg flex justify-center items-center gap-sm active:scale-95 transition-all duration-200 overflow-hidden shadow-[0_0_20px_rgba(255,45,120,0.3)] hover:shadow-[0_0_30px_rgba(255,45,120,0.5)] disabled:opacity-50"
                 type="submit"
                 disabled={loading}
               >
-                <span className="relative z-10">{mode === "login" ? "Sign In" : "Create Account"}</span>
-                <span className="material-symbols-outlined relative z-10 transition-transform group-hover:translate-x-1">login</span>
+                {loading ? (
+                  <>
+                    <span className="animate-spin inline-block h-4 w-4 rounded-full border-2 border-current border-t-transparent" />
+                    <span className="relative z-10">{mode === "login" ? "Signing in..." : "Creating account..."}</span>
+                  </>
+                ) : (
+                  <>
+                    <span className="relative z-10">{mode === "login" ? "Sign In" : "Create Account"}</span>
+                    <span className="material-symbols-outlined relative z-10 transition-transform group-hover:translate-x-1">login</span>
+                  </>
+                )}
                 <div className="absolute inset-0 bg-white/10 opacity-0 group-hover:opacity-100 transition-opacity"></div>
               </button>
               {mode === "login" && (
-                <a className="text-center font-label text-[10px] text-primary hover:text-primary-fixed-dim transition-colors font-medium" href="#">Forgot password?</a>
+                <a className="text-center font-label text-[10px] text-primary hover:text-primary-fixed-dim transition-colors font-medium" href="#"></a>
               )}
             </div>
           </form>
@@ -166,13 +181,22 @@ export function AuthPage() {
               onClick={() => void handleGoogleAuth()}
               disabled={loading}
             >
-              <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
-                <path fill="#4285F4" d="M12 10.2v3.9h5.5c-.2 1.3-.9 2.4-2 3.2v2.7h3.2c1.8-1.6 2.9-4 2.9-6.8 0-.7-.1-1.3-.2-1.9H12z" />
-                <path fill="#34A853" d="M6.4 14.1 5.8 16.4l-2.2.1A9.9 9.9 0 0 1 2 12c0-1.5.3-2.9.9-4.1l2 .4.9 2.1c-.2.5-.3 1-.3 1.6 0 .7.1 1.4.3 2z" />
-                <path fill="#FBBC05" d="M12 6.1c1.3 0 2.4.5 3.2 1.3l2.4-2.4A9.9 9.9 0 0 0 12 2C8.4 2 5.3 4 3.7 7l2.7 2c.8-2.3 3-4 5.6-4z" />
-                <path fill="#EA4335" d="M12 22c2.7 0 5-0.9 6.7-2.4l-3.2-2.7c-.9.6-2 .9-3.5.9-2.6 0-4.8-1.7-5.6-4l-2.7 2A10 10 0 0 0 12 22z" />
-              </svg>
-              Google
+              {loading ? (
+                <>
+                  <span className="animate-spin inline-block h-4 w-4 rounded-full border-2 border-current border-t-transparent" />
+                  <span>Signing in...</span>
+                </>
+              ) : (
+                <>
+                  <svg className="w-4 h-4" viewBox="0 0 24 24" aria-hidden="true">
+                    <path fill="#4285F4" d="M12 10.2v3.9h5.5c-.2 1.3-.9 2.4-2 3.2v2.7h3.2c1.8-1.6 2.9-4 2.9-6.8 0-.7-.1-1.3-.2-1.9H12z" />
+                    <path fill="#34A853" d="M6.4 14.1 5.8 16.4l-2.2.1A9.9 9.9 0 0 1 2 12c0-1.5.3-2.9.9-4.1l2 .4.9 2.1c-.2.5-.3 1-.3 1.6 0 .7.1 1.4.3 2z" />
+                    <path fill="#FBBC05" d="M12 6.1c1.3 0 2.4.5 3.2 1.3l2.4-2.4A9.9 9.9 0 0 0 12 2C8.4 2 5.3 4 3.7 7l2.7 2c.8-2.3 3-4 5.6-4z" />
+                    <path fill="#EA4335" d="M12 22c2.7 0 5-0.9 6.7-2.4l-3.2-2.7c-.9.6-2 .9-3.5.9-2.6 0-4.8-1.7-5.6-4l-2.7 2A10 10 0 0 0 12 22z" />
+                  </svg>
+                  Google
+                </>
+              )}
             </button>
           </div>
         </div>

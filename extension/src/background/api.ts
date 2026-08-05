@@ -14,7 +14,7 @@ import {
   verifySessionToken,
 } from "../shared/supabase";
 
-const AUTH_DEBUG_LOGS = true;
+const AUTH_DEBUG_LOGS = false;
 
 function authLog(step: string, details?: Record<string, unknown>): void {
   if (!AUTH_DEBUG_LOGS) {

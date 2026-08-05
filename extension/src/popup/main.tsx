@@ -149,6 +149,7 @@ function App() {
 
 
   async function handleCreateThread(title: string, description: string, color: string) {
+    useAppStore.setState({ loading: true, error: null });
     try {
       const tabs = await browser.tabs.query({ active: true, currentWindow: true });
       if (tabs[0]?.id) {
@@ -175,6 +176,8 @@ function App() {
       const msg = err instanceof Error ? err.message : "Unable to create thread";
       setLocalError(msg);
       throw new Error(msg);
+    } finally {
+      useAppStore.setState({ loading: false });
     }
   }
 
