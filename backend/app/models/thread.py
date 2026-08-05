@@ -12,6 +12,7 @@ class MemoryThread(UUIDMixin, TimestampMixin, Base):
     user_id: Mapped[object] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="cascade"), nullable=False, index=True)
     title: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text, nullable=True)
+    color: Mapped[str] = mapped_column(String(32), nullable=False, default="#ff2d78")
     status: Mapped[str] = mapped_column(String(32), nullable=False, default="active")
 
     user = relationship("User", back_populates="threads")

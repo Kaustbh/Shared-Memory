@@ -43,6 +43,7 @@ export interface RegisterPayload {
 export interface ThreadCreatePayload {
   title: string;
   description?: string;
+  color: string;
 }
 
 export interface SelectionPayload {

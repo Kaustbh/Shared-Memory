@@ -9,12 +9,14 @@ from app.schemas.common import Timestamped
 class ThreadCreate(BaseModel):
     title: str = Field(min_length=1, max_length=255)
     description: str | None = None
+    color: str = Field(min_length=4, max_length=32)
 
 
 class ThreadUpdate(BaseModel):
     title: str | None = None
     description: str | None = None
     status: str | None = None
+    color: str | None = None
 
 
 class ThreadRead(Timestamped):
@@ -23,6 +25,7 @@ class ThreadRead(Timestamped):
     title: str
     description: str | None
     status: str
+    color: str
 
 
 class ThreadSourceLinkCreate(BaseModel):

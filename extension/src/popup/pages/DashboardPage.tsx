@@ -20,7 +20,7 @@ interface DashboardPageProps {
   selectedMemoryIds: Set<string>;
   searchQuery: string;
   onSelectThread: (id: string) => void;
-  onCreateThread: (title: string, description: string) => Promise<void>;
+  onCreateThread: (title: string, description: string, color: string) => Promise<void>;
   onToggleCapture: () => void;
   onRefresh: () => void;
   onFlushQueue: () => void;
@@ -149,10 +149,10 @@ export function DashboardPage({
     }
   }
 
-  async function handleCreate(title: string, description: string) {
+  async function handleCreate(title: string, description: string, color: string) {
     setModalError(null);
     try {
-      await onCreateThread(title, description);
+      await onCreateThread(title, description, color);
       setShowModal(false);
     } catch (e) {
       setModalError(e instanceof Error ? e.message : "Failed to create thread");
@@ -255,16 +255,14 @@ export function DashboardPage({
                   className="w-full flex items-center gap-2.5 px-3 py-2.5 rounded-xl text-left transition-all"
                   style={{
                     background: isActive ? "rgba(30,30,48,0.8)" : "transparent",
-                    borderLeft: isActive ? "3px solid #00ffcc" : "3px solid transparent",
-                    color: isActive ? "#00ffcc" : "#a098b0",
+                    borderLeft: isActive ? `3px solid ${thread.color}` : "3px solid transparent",
+                    color: isActive ? thread.color : "#a098b0",
                     fontWeight: isActive ? 700 : 400,
                     fontFamily: "Inter, sans-serif",
                     fontSize: "0.82rem",
                   }}
                 >
-                  <span className="material-symbols-outlined text-[16px]" style={{ color: isActive ? "#00ffcc" : "#5a5068" }}>
-                    folder_shared
-                  </span>
+                  <span className="w-2.5 h-2.5 rounded-full flex-shrink-0" style={{ background: thread.color }} />
                   <span className="truncate">{thread.title}</span>
                 </button>
               );

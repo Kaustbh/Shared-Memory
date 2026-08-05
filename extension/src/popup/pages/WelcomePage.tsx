@@ -4,18 +4,19 @@ import { CreateThreadModal } from "../components/CreateThreadModal";
 interface WelcomePageProps {
   loading: boolean;
   error: string | null;
-  onCreateThread: (title: string, description: string) => Promise<void>;
+  onCreateThread: (title: string, description: string, color: string) => Promise<void>;
+  onLogout?: () => void;
 }
 
-export function WelcomePage({ loading, error, onCreateThread }: WelcomePageProps) {
+export function WelcomePage({ loading, error, onCreateThread, onLogout }: WelcomePageProps) {
   const bodyRef = useRef<HTMLDivElement>(null);
   const [showModal, setShowModal] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
 
-  async function handleCreate(title: string, description: string) {
+  async function handleCreate(title: string, description: string, color: string) {
     setModalError(null);
     try {
-      await onCreateThread(title, description);
+      await onCreateThread(title, description, color);
       setShowModal(false);
     } catch (e) {
       setModalError(e instanceof Error ? e.message : "Failed to create thread");
@@ -130,41 +131,76 @@ export function WelcomePage({ loading, error, onCreateThread }: WelcomePageProps
             . Let's start mapping your cognitive workspace.
           </p>
           <div className="pt-2">
-            <p
+            {/* <p
               className="font-label uppercase tracking-[0.2em]"
               style={{ fontSize: "0.65rem", color: "#5a5068" }}
             >
               Create your first thread to begin.
-            </p>
+            </p> */}
           </div>
         </div>
 
-        {/* Create Thread Button */}
-        <button
-          onClick={() => setShowModal(true)}
-          className="neon-pink-btn group flex items-center gap-3 active:scale-95 transition-transform"
+        {/* Fixed action area: Create + Sign Out (pinned to bottom center to avoid scrolling) */}
+        <div
           style={{
-            padding: "14px 32px",
-            borderRadius: "9999px",
-            background: "rgba(28,28,48,0.8)",
-            border: "1px solid rgba(255,45,120,0.5)",
-            boxShadow: "inset 0 0 12px rgba(255,45,120,0.1)",
-            cursor: "pointer",
+            position: "absolute",
+            left: "50%",
+            bottom: 18,
+            transform: "translateX(-50%)",
+            zIndex: 30,
+            display: "flex",
+            flexDirection: "column",
+            alignItems: "center",
+            gap: 10,
+            width: "100%",
+            pointerEvents: "auto",
           }}
         >
-          <span
-            className="material-symbols-outlined text-primary"
-            style={{ fontSize: "22px", fontVariationSettings: "'FILL' 0" }}
-          >
-            add_circle
-          </span>
-          <span
-            className="font-label font-bold uppercase tracking-widest"
-            style={{ fontSize: "0.85rem", color: "#e8e0f0" }}
-          >
-            Create Thread
-          </span>
-        </button>
+          <div style={{ display: "flex", flexDirection: "column", alignItems: "center", gap: 10 }}>
+            <button
+              onClick={() => setShowModal(true)}
+              className="neon-pink-btn group flex items-center gap-3 active:scale-95 transition-transform"
+              style={{
+                padding: "12px 28px",
+                borderRadius: "9999px",
+                background: "rgba(28,28,48,0.8)",
+                border: "1px solid rgba(255,45,120,0.5)",
+                boxShadow: "inset 0 0 12px rgba(255,45,120,0.1)",
+                cursor: "pointer",
+                minWidth: 220,
+                display: "flex",
+                justifyContent: "center",
+              }}
+            >
+              <span
+                className="material-symbols-outlined text-primary"
+                style={{ fontSize: "20px", fontVariationSettings: "'FILL' 0" }}
+              >
+                add_circle
+              </span>
+              <span
+                className="font-label font-bold uppercase tracking-widest"
+                style={{ fontSize: "0.85rem", color: "#e8e0f0" }}
+              >
+                Create Thread
+              </span>
+            </button>
+
+            <button
+              onClick={() => {
+                try {
+                  onLogout?.();
+                } catch {
+                  // ignore
+                }
+              }}
+              className="text-sm transition-colors"
+              style={{ color: "#ff4444", fontFamily: "Space Grotesk, sans-serif" }}
+            >
+              Sign Out
+            </button>
+          </div>
+        </div>
       </main>
     </div>
   );

@@ -1,7 +1,7 @@
 import * as Sentry from "@sentry/browser";
 import { browser } from "../shared/browser";
 import type { MessageRequest, MessageResponse } from "../shared/messages";
-import { buildState, createThread, enqueueEvent, flushQueue, getThreadMemories, getThreadSummary, listThreads, logout, saveApiSettings, searchMemories, selectThread, signInWithGoogle, signInWithPassword, signUp } from "./api";
+import { buildState, completeEmailVerification, createThread, enqueueEvent, flushQueue, getThreadMemories, getThreadSummary, listThreads, logout, saveApiSettings, searchMemories, selectThread, signInWithGoogle, signInWithPassword, signUp } from "./api";
 
 function normalizeApiOrigin(rawApiBaseUrl: string): string {
   const value = rawApiBaseUrl.trim();
@@ -42,6 +42,53 @@ browser.alarms.onAlarm.addListener((alarm) => {
   }
 });
 
+function normalizeExternalOrigin(rawOrigin: string): string | null {
+  try {
+    return new URL(rawOrigin).origin;
+  } catch {
+    return null;
+  }
+}
+
+function getAllowedExternalOrigins(): string[] {
+  const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
+  const configured = (env?.VITE_AUTH_CALLBACK_ORIGIN ?? "")
+    .split(",")
+    .map((value) => value.trim())
+    .filter(Boolean);
+
+  const defaults = ["https://email-verification-vercel.vercel.app", "http://localhost:3000", "http://127.0.0.1:3000", "https://localhost:3000"];
+  const merged = Array.from(new Set([...defaults, ...configured]));
+  return merged.map((origin) => normalizeExternalOrigin(origin)).filter((origin): origin is string => Boolean(origin));
+}
+
+browser.runtime.onMessageExternal.addListener(async (message: unknown, sender) => {
+  const allowedOrigins = getAllowedExternalOrigins();
+  if (allowedOrigins.length > 0) {
+    const senderOrigin = sender.url ? normalizeExternalOrigin(sender.url) : null;
+    if (!senderOrigin || !allowedOrigins.includes(senderOrigin)) {
+      return { ok: false, error: "Origin not allowed" };
+    }
+  }
+
+  if (!message || typeof message !== "object") {
+    return { ok: false, error: "Invalid message" };
+  }
+
+  const payload = message as { type?: string; code?: string };
+  if (payload.type !== "auth/email-verification" || !payload.code) {
+    return { ok: false, error: "Invalid auth callback message" };
+  }
+
+  try {
+    const result = await completeEmailVerification(payload.code);
+    return { ok: true, result, state: await buildState() };
+  } catch (error) {
+    const messageText = error instanceof Error ? error.message : "Unknown background error";
+    return { ok: false, error: messageText };
+  }
+});
+
 browser.runtime.onMessage.addListener(async (message: MessageRequest): Promise<MessageResponse> => {
   try {
     switch (message.type) {
@@ -66,7 +113,7 @@ browser.runtime.onMessage.addListener(async (message: MessageRequest): Promise<M
       case "threads/list":
         return { ok: true, threads: await listThreads() };
       case "threads/create":
-        return { ok: true, result: await createThread(message.title, message.description), state: await buildState() };
+        return { ok: true, result: await createThread(message.title, message.description, message.color), state: await buildState() };
       case "threads/select":
         return { ok: true, state: await selectThread(message.threadId) };
       case "capture/turn":

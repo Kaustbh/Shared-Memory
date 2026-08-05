@@ -1,6 +1,5 @@
 from app.models.audit_log import AuditLog
 from app.models.atomic_memory import AtomicMemory
-from app.models.atomic_memory_version import AtomicMemoryVersion
 from app.models.chat_turn import ChatTurn
 from app.models.manual_selection import ManualSelection
 from app.models.memory_embedding import MemoryEmbedding

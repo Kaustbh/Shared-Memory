@@ -22,11 +22,17 @@ class ThreadService:
         title = payload.title.strip()
         if not title:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Thread title cannot be empty")
-        thread = MemoryThread(user_id=user_id, title=title, description=payload.description, status="active")
+        thread = MemoryThread(
+            user_id=user_id,
+            title=title,
+            description=payload.description,
+            color=payload.color,
+            status="active",
+        )
         self.db.add(thread)
         self.db.commit()
         self.db.refresh(thread)
-        self._audit(user_id, "create", "memory_thread", thread.id, {"title": thread.title})
+        self._audit(user_id, "create", "memory_thread", thread.id, {"title": thread.title, "color": thread.color})
         return thread
 
     def update_thread(self, thread: MemoryThread, payload: ThreadUpdate) -> MemoryThread:
@@ -41,6 +47,8 @@ class ThreadService:
             if payload.status not in ALLOWED_THREAD_STATUSES:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid thread status")
             thread.status = payload.status
+        if getattr(payload, "color", None) is not None:
+            thread.color = payload.color
         self.db.commit()
         self.db.refresh(thread)
         self._audit(thread.user_id, "update", "memory_thread", thread.id, payload.model_dump(exclude_none=True))

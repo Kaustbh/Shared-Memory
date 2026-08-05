@@ -14,7 +14,7 @@ interface CreateThreadModalProps {
   loading: boolean;
   error: string | null;
   onClose: () => void;
-  onCreate: (title: string, description: string) => Promise<void>;
+  onCreate: (title: string, description: string, color: string) => Promise<void>;
 }
 
 export function CreateThreadModal({ loading, error, onClose, onCreate }: CreateThreadModalProps) {
@@ -31,7 +31,7 @@ export function CreateThreadModal({ loading, error, onClose, onCreate }: CreateT
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
     if (!title.trim()) return;
-    await onCreate(title.trim(), description.trim());
+    await onCreate(title.trim(), description.trim(), selectedColor);
   }
 
   return (

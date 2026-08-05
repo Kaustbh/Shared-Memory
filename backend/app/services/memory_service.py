@@ -12,7 +12,6 @@ from sqlalchemy.orm import Session
 from app.core.config import Settings
 from app.core.security import utcnow
 from app.models.atomic_memory import AtomicMemory
-from app.models.atomic_memory_version import AtomicMemoryVersion
 from app.models.chat_turn import ChatTurn
 from app.models.manual_selection import ManualSelection
 from app.models.memory_embedding import MemoryEmbedding
@@ -311,28 +310,13 @@ class MemoryService:
             existing_memory.normalized_text = candidate.normalized_text
             existing_memory.last_updated_at = now
             existing_memory.current_version += 1
-            version = AtomicMemoryVersion(
-                memory_id=existing_memory.id,
-                version_number=existing_memory.current_version,
-                canonical_text=candidate.canonical_text,
-                structured_payload_json=candidate.structured_payload_json,
-                change_type="updated",
-            )
-            self.db.add(version)
             memory = existing_memory
         elif decision == "merge" and existing_memory is not None:
             existing_memory.canonical_text = f"{existing_memory.canonical_text}\n{candidate.canonical_text}".strip()
             existing_memory.normalized_text = f"{existing_memory.normalized_text} {candidate.normalized_text}".strip()
             existing_memory.current_version += 1
             existing_memory.last_updated_at = now
-            version = AtomicMemoryVersion(
-                memory_id=existing_memory.id,
-                version_number=existing_memory.current_version,
-                canonical_text=existing_memory.canonical_text,
-                structured_payload_json=existing_memory.structured_payload_json,
-                change_type="merged",
-            )
-            self.db.add(version)
+            memory = existing_memory
             memory = existing_memory
         else:
             memory = AtomicMemory(
@@ -349,14 +333,6 @@ class MemoryService:
             )
             self.db.add(memory)
             self.db.flush()
-            version = AtomicMemoryVersion(
-                memory_id=memory.id,
-                version_number=1,
-                canonical_text=candidate.canonical_text,
-                structured_payload_json=candidate.structured_payload_json,
-                change_type="created",
-            )
-            self.db.add(version)
         self.db.flush()
         if memory.embedding is None:
             memory.embedding = MemoryEmbedding(memory_id=memory.id, embedding_model=self.settings.embedding_model_name, vector=vector)

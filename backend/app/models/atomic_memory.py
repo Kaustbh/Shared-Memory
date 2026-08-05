@@ -22,7 +22,6 @@ class AtomicMemory(UUIDMixin, TimestampMixin, Base):
 
     thread = relationship("MemoryThread", back_populates="memories")
     user = relationship("User", back_populates="atomic_memories")
-    versions = relationship("AtomicMemoryVersion", back_populates="memory", cascade="all, delete-orphan")
     evidence = relationship("MemoryEvidence", back_populates="memory", cascade="all, delete-orphan")
     embedding = relationship("MemoryEmbedding", back_populates="memory", cascade="all, delete-orphan", uselist=False)
 

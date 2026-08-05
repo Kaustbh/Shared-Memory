@@ -21,6 +21,7 @@ export interface Thread {
   title: string;
   description: string | null;
   status: string;
+  color: string;
   created_at: string;
   updated_at: string;
 }

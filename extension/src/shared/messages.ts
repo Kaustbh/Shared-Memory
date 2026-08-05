@@ -8,7 +8,7 @@ export type MessageRequest =
   | { type: "auth/google" }
   | { type: "auth/logout" }
   | { type: "threads/list" }
-  | { type: "threads/create"; title: string; description?: string }
+  | { type: "threads/create"; title: string; description?: string; color: string }
   | { type: "threads/select"; threadId: string }
   | { type: "capture/turn"; payload: unknown }
   | { type: "capture/selection"; payload: unknown }

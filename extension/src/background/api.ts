@@ -3,6 +3,7 @@ import { browser } from "../shared/browser";
 import type { BackgroundState, Memory, Thread, ThreadSummary, User } from "../shared/types";
 import { getActiveThreadId, getAuth, getQueue, getSettings, setActiveThreadId, setAuth, setQueue, setSettings, setThreads, getThreads } from "../shared/storage";
 import {
+  completeSupabaseAuthCode,
   completeSupabaseAuthRedirect,
   getCurrentSession,
   getSupabaseAuthRedirectUrl,
@@ -155,6 +156,19 @@ export async function signInWithPassword(email: string, password: string): Promi
   };
 }
 
+export async function completeEmailVerification(code: string): Promise<{ session: Session | null; user: User | null }> {
+  const completed = await completeSupabaseAuthCode(code);
+  if (!completed) {
+    return { session: null, user: null };
+  }
+
+  await persistSessionState(completed.session, completed.user);
+  return {
+    session: completed.session,
+    user: completed.user,
+  };
+}
+
 export async function signInWithGoogle(): Promise<{ session: Session | null; user: User | null }> {
   const supabase = getSupabaseClient();
   const redirectTo = getSupabaseAuthRedirectUrl();
@@ -272,10 +286,10 @@ export async function listThreads(): Promise<Thread[]> {
   return threads;
 }
 
-export async function createThread(title: string, description?: string): Promise<Thread> {
+export async function createThread(title: string, description: string | undefined, color: string): Promise<Thread> {
   const thread = await authorizedFetch<Thread>("/api/v1/threads", {
     method: "POST",
-    body: JSON.stringify({ title, description }),
+    body: JSON.stringify({ title, description, color }),
   });
   const threads = await getThreads();
   await setThreads([thread, ...threads.filter((entry) => entry.id !== thread.id)]);

@@ -42,6 +42,7 @@ skills-lock.json
 extension/dist/
 extension/build/
 extension/out/
+vercel_page
 
 # Log files
 npm-debug.log*

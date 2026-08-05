@@ -95,6 +95,11 @@ export function getSupabaseAuthRedirectUrl(): string {
 }
 
 export function getSupabaseEmailRedirectUrl(): string {
+  const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
+  const configured = env?.VITE_SUPABASE_EMAIL_REDIRECT_URL?.trim();
+  if (configured) {
+    return configured;
+  }
   return browser.runtime.getURL("popup.html");
 }
 
@@ -173,6 +178,21 @@ async function verifySessionTokenInternal(session: Session): Promise<User> {
 
 export async function verifySessionToken(session: Session): Promise<User> {
   return authOperationMutex.runExclusive(() => verifySessionTokenInternal(session));
+}
+
+export async function completeSupabaseAuthCode(code: string): Promise<{ session: Session; user: User } | null> {
+  return authOperationMutex.runExclusive(async () => {
+    const client = getSupabaseClient();
+    const { data, error } = await client.auth.exchangeCodeForSession(code);
+    if (error || !data.session) {
+      throw new Error(error?.message ?? "Unable to exchange authorization code");
+    }
+
+    return {
+      session: data.session,
+      user: await verifySessionTokenInternal(data.session),
+    };
+  });
 }
 
 export async function completeSupabaseAuthRedirect(redirectUrl: string): Promise<{ session: Session; user: User } | null> {

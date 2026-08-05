@@ -148,7 +148,7 @@ function App() {
   }, [activeThreadId]);
 
 
-  async function handleCreateThread(title: string, description: string) {
+  async function handleCreateThread(title: string, description: string, color: string) {
     try {
       const tabs = await browser.tabs.query({ active: true, currentWindow: true });
       if (tabs[0]?.id) {
@@ -160,6 +160,7 @@ function App() {
         type: "threads/create",
         title,
         description: description || undefined,
+        color,
       });
       if (response?.ok && response.result) {
         const created = response.result as Thread;
@@ -322,14 +323,15 @@ function App() {
       <WelcomePage
         loading={loading}
         error={error}
-        onCreateThread={async (title, description) => {
+          onCreateThread={async (title, description, color) => {
           setLocalError(null);
           try {
-            await handleCreateThread(title, description);
+            await handleCreateThread(title, description, color);
           } catch (e) {
             throw e;
           }
-        }}
+          }}
+          onLogout={() => browser.runtime.sendMessage({ type: "auth/logout" }).then(() => refreshState()).catch(() => undefined)}
       />
     );
   }
@@ -350,9 +352,9 @@ function App() {
       localSuccess={localSuccess}
       selectedMemoryIds={selectedMemoryIds}
       onSelectThread={(id) => void handleSelectThread(id)}
-      onCreateThread={async (title, description) => {
+      onCreateThread={async (title, description, color) => {
         setLocalError(null);
-        await handleCreateThread(title, description);
+        await handleCreateThread(title, description, color);
       }}
       onToggleCapture={() => void toggleCapture()}
       onRefresh={() => void refreshState()}
