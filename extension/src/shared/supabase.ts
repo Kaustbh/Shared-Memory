@@ -136,7 +136,6 @@ export async function getVerifiedSession(): Promise<{ session: Session; user: Us
   return authOperationMutex.runExclusive(async () => {
     const client = getSupabaseClient();
     const { data, error } = await client.auth.getSession();
-    console.log("getVerifiedSession: data:", data, "error:", error);
     if (error) {
       throw new Error(error.message);
     }
@@ -147,7 +146,6 @@ export async function getVerifiedSession(): Promise<{ session: Session; user: Us
     }
 
     const { data: userData, error: userError } = await client.auth.getUser(session.access_token);
-    console.log("getVerifiedSession: userData:", userData, "userError:", userError);
     if (userError || !userData.user) {
       if (isLikelyAuthRejection(userError)) {
         await client.auth.signOut({ scope: "local" }).catch(() => undefined);

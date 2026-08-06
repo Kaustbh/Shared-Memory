@@ -109,9 +109,16 @@ export async function signUp(email: string, password: string): Promise<{ session
       emailRedirectTo: getSupabaseEmailRedirectUrl(),
     },
   });
+
   if (response.error) {
     authLog("signUp:error", { message: response.error.message });
     throw new Error(response.error.message);
+  }
+
+  const userIdentities = response.data.user?.identities;
+  if (userIdentities && userIdentities.length === 0) {
+    authLog("signUp:duplicate-email-detected");
+    throw new Error("This email is already registered via another provider (like Google). Please log in instead.");
   }
 
   const session = response.data.session ?? null;
@@ -281,7 +288,7 @@ async function authorizedFetch<T>(path: string, init: RequestInit = {}): Promise
 
 export async function listThreads(): Promise<Thread[]> {
   const threads = await authorizedFetch<Thread[]>("/api/v1/threads");
-  console.log("listThreads: threads:", threads);
+  
   await setThreads(threads);
   return threads;
 }

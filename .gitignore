@@ -41,8 +41,10 @@ skills-lock.json
 # Build outputs (Vite, Webpack, CRA, etc.)
 extension/dist/
 extension/build/
+extension/dist.*
 extension/out/
 vercel_page
+
 
 # Log files
 npm-debug.log*
