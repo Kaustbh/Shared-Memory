@@ -16,6 +16,13 @@ celery_app.conf.update(
     result_serializer="json",
     timezone="UTC",
     enable_utc=True,
+
+     # 🟢 SLASH REDIS OVERHEAD PARAMETERS
+    broker_transport_options={
+        "polling_interval": 5.0, # 👈 Checks the queue every 5 seconds instead of every 0.1 seconds (Saves 90% Reads)
+    },
+    worker_send_task_events=False,
+    task_ignore_result=True,
     broker_connection_retry_on_startup=True,
     **({
         "broker_use_ssl": _ssl_conf,
