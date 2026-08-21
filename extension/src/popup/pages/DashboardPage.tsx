@@ -297,7 +297,7 @@ export function DashboardPage({
 
       {/* ── Top App Bar ── */}
       <header
-        className="fixed top-0 w-full z-30 flex items-center justify-between px-4"
+        className="fixed top-0 w-full z-30 flex items-center gap-2 px-2"
         style={{
           height: 50,
           background: "rgba(10,10,18,0.92)",
@@ -305,26 +305,29 @@ export function DashboardPage({
           backdropFilter: "blur(16px)",
         }}
       >
-        <div className="flex items-center gap-2.5">
+        <div className="flex min-w-0 flex-1 items-center gap-2">
           <button
             onClick={() => setDrawerOpen(true)}
-            className="rounded-full p-1.5 transition-all active:scale-90 hover:bg-white/5"
+            className="flex-shrink-0 rounded-full p-1.5 transition-all active:scale-90 hover:bg-white/5"
           >
             <span className="material-symbols-outlined text-[22px]" style={{ color: "#ff2d78" }}>menu</span>
           </button>
           <span
-            className="font-bold text-base tracking-tight"
+            className="flex-shrink-0 font-bold text-base tracking-tight"
             style={{ color: "#ff2d78", fontFamily: "Sora, sans-serif", textShadow: "0 0 10px rgba(255,45,120,0.5)" }}
           >
             SharedMemory
           </span>
           {activeThread && (
             <div
-              className="flex items-center gap-1.5 px-2.5 py-1 rounded-full"
+              className="flex min-w-0 items-center gap-1.5 rounded-full px-2 py-1"
               style={{ background: "rgba(30,30,48,0.7)", border: "1px solid rgba(48,40,64,0.8)" }}
             >
-              <span className="w-1.5 h-1.5 rounded-full" style={{ background: "#00ffcc" }} />
-              <span className="text-[10px] truncate" style={{ color: "#a098b0", fontFamily: "Space Grotesk, sans-serif", maxWidth: 100 }}>
+              <span
+                className="block flex-shrink-0 rounded-full"
+                style={{ width: 6, height: 6, minWidth: 6, minHeight: 6, background: "#00ffcc" }}
+              />
+              <span className="min-w-0 truncate text-[10px]" style={{ color: "#a098b0", fontFamily: "Space Grotesk, sans-serif" }}>
                 {activeThread.title}
               </span>
             </div>
@@ -332,7 +335,7 @@ export function DashboardPage({
         </div>
         <button
           onClick={() => setShowModal(true)}
-          className="flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-[10px] font-bold transition-all active:scale-95 uppercase tracking-wider hover:brightness-110"
+          className="flex flex-shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-1.5 text-[10px] font-bold uppercase tracking-wider transition-all active:scale-95 hover:brightness-110"
           style={{
             background: "rgba(255,45,120,0.1)",
             border: "1px solid rgba(255,45,120,0.3)",
