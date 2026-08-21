@@ -1,7 +1,7 @@
 import * as Sentry from "@sentry/browser";
 import { browser } from "../shared/browser";
 import type { MessageRequest, MessageResponse } from "../shared/messages";
-import { buildState, completeEmailVerification, createThread, enqueueEvent, flushQueue, getThreadMemories, getThreadSummary, listThreads, logout, saveApiSettings, searchMemories, selectThread, signInWithGoogle, signInWithPassword, signUp } from "./api";
+import { buildState, completeEmailVerification, createManualMemory, createThread, enqueueEvent, flushQueue, getThreadMemories, getThreadSummary, listThreads, logout, saveApiSettings, searchMemories, selectThread, signInWithGoogle, signInWithPassword, signUp } from "./api";
 
 function normalizeApiOrigin(rawApiBaseUrl: string): string {
   const value = rawApiBaseUrl.trim();
@@ -116,6 +116,8 @@ browser.runtime.onMessage.addListener(async (message: MessageRequest): Promise<M
         return { ok: true, result: await createThread(message.title, message.description, message.color), state: await buildState() };
       case "threads/select":
         return { ok: true, state: await selectThread(message.threadId) };
+      case "memory/create":
+        return { ok: true, result: await createManualMemory(message.threadId, message.title, message.content), state: await buildState() };
       case "capture/turn":
         return { ok: true, result: await enqueueEvent("turn", message.payload), state: await buildState() };
       case "capture/selection":

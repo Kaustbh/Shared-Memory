@@ -323,6 +323,13 @@ export async function getThreadMemories(threadId: string): Promise<Memory[]> {
   return authorizedFetch<Memory[]>(`/api/v1/memories/threads/${threadId}`);
 }
 
+export async function createManualMemory(threadId: string, title: string, content: string): Promise<Memory> {
+  return authorizedFetch<Memory>(`/api/v1/memories/threads/${threadId}`, {
+    method: "POST",
+    body: JSON.stringify({ title, content }),
+  });
+}
+
 export async function enqueueEvent(kind: "turn" | "selection", payload: unknown): Promise<number> {
   const queue = await getQueue();
   queue.push({

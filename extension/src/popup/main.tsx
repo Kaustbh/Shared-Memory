@@ -181,6 +181,34 @@ function App() {
     }
   }
 
+  async function handleCreateMemory(title: string, content: string) {
+    if (!activeThreadId) {
+      throw new Error("Select a thread first");
+    }
+    setLocalError(null);
+    setLocalSuccess(null);
+    useAppStore.setState({ loading: true, error: null });
+    try {
+      const response = await browser.runtime.sendMessage({
+        type: "memory/create",
+        threadId: activeThreadId,
+        title,
+        content,
+      });
+      if (!response?.ok || !response.result) {
+        throw new Error(response?.error ?? "Unable to save memory");
+      }
+      const created = response.result as Memory;
+      useAppStore.setState({ memories: [created, ...memories.filter((memory) => memory.id !== created.id)] });
+      setSelectedMemoryIds((current) => new Set(current).add(created.id));
+      setLocalSuccess("Memory saved successfully.");
+    } catch (error) {
+      throw new Error(error instanceof Error ? error.message : "Unable to save memory");
+    } finally {
+      useAppStore.setState({ loading: false });
+    }
+  }
+
   async function handleSelectThread(threadId: string) {
     try {
       const tabs = await browser.tabs.query({ active: true, currentWindow: true });
@@ -359,6 +387,7 @@ function App() {
         setLocalError(null);
         await handleCreateThread(title, description, color);
       }}
+      onCreateMemory={handleCreateMemory}
       onToggleCapture={() => void toggleCapture()}
       onRefresh={() => void refreshState()}
       onFlushQueue={() => void handleFlushQueue()}

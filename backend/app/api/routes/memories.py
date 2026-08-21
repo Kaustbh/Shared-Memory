@@ -8,7 +8,7 @@ from app.api.deps import db_session, get_current_user
 from app.models.atomic_memory import AtomicMemory
 from app.models.thread_summary import ThreadSummary
 from app.models.thread import MemoryThread
-from app.schemas.memory import MemoryRead, MemorySearchRequest, MemorySearchResponse, MemorySearchResult, ThreadSummaryRead
+from app.schemas.memory import ManualMemoryCreate, MemoryRead, MemorySearchRequest, MemorySearchResponse, MemorySearchResult, ThreadSummaryRead
 from app.core.config import get_settings
 from app.services.memory_service import MemoryService
 
@@ -42,3 +42,13 @@ def list_thread_memories(thread_id: UUID, db: Session = Depends(db_session), use
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Thread not found")
     memories = db.scalars(select(AtomicMemory).where(AtomicMemory.thread_id == thread_id).order_by(desc(AtomicMemory.last_updated_at))).all()
     return memories
+
+
+@router.post("/threads/{thread_id}", response_model=MemoryRead, status_code=status.HTTP_201_CREATED)
+def create_manual_memory(
+    thread_id: UUID,
+    payload: ManualMemoryCreate,
+    db: Session = Depends(db_session),
+    user=Depends(get_current_user),
+):
+    return MemoryService(db, get_settings()).create_manual_memory(thread_id, user.id, payload)

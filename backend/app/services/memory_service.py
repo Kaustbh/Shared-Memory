@@ -18,7 +18,7 @@ from app.models.memory_embedding import MemoryEmbedding
 from app.models.memory_evidence import MemoryEvidence
 from app.models.thread import MemoryThread
 from app.models.thread_summary import ThreadSummary
-from app.schemas.memory import MemorySearchRequest
+from app.schemas.memory import ManualMemoryCreate, MemorySearchRequest
 from app.services.embeddings.sentence_transformer import EmbeddingService
 from app.services.llm.gemini import GeminiClient
 
@@ -355,6 +355,40 @@ class MemoryService:
     def ingest_manual_selection(self, selection: ManualSelection) -> list[AtomicMemory]:
         candidates = self.extract_candidates(selection.thread_id, selection.selected_text)
         return self.compare_and_store(selection.thread_id, selection.user_id, selection.id, candidates)
+
+    def create_manual_memory(self, thread_id: UUID, user_id: UUID, payload: ManualMemoryCreate) -> AtomicMemory:
+        title = payload.title.strip()
+        content = payload.content.strip()
+        if not title or not content:
+            raise HTTPException(status_code=status.HTTP_422_UNPROCESSABLE_ENTITY, detail="Title and content are required")
+
+        thread = self.db.scalar(
+            select(MemoryThread)
+            .where(MemoryThread.id == thread_id)
+            .where(MemoryThread.user_id == user_id)
+        )
+        if thread is None:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Thread not found")
+
+        normalized_text = " ".join(content.split()).casefold()
+        duplicate = self.db.scalar(
+            select(AtomicMemory)
+            .where(AtomicMemory.thread_id == thread_id)
+            .where(AtomicMemory.user_id == user_id)
+            .where(AtomicMemory.status == "active")
+            .where(AtomicMemory.normalized_text == normalized_text)
+        )
+        if duplicate is not None:
+            raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A memory with this content already exists")
+
+        vector = self.embeddings.encode([normalized_text])[0]
+        candidate = MemoryCandidate(
+            title=title,
+            canonical_text=content,
+            structured_payload_json={"source": "manual"},
+            normalized_text=normalized_text,
+        )
+        return self._upsert_memory(thread_id, user_id, candidate, vector, None, [], "new_memory")
 
     def ingest_chat_turn(self, turn: ChatTurn) -> ThreadSummary:
         thread = self.db.get(MemoryThread, turn.thread_id)

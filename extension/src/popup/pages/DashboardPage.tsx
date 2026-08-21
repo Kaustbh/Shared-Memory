@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import type { Memory, Thread, ThreadSummary, StoredQueueItem } from "../../shared/types";
 import { CreateThreadModal } from "../components/CreateThreadModal";
+import { CreateMemoryModal } from "../components/CreateMemoryModal";
 import { QueuedEventsSheet } from "../components/QueuedEventsSheet";
 import { ErrorBoundary } from "../components/ErrorBoundary";
 
@@ -21,6 +22,7 @@ interface DashboardPageProps {
   searchQuery: string;
   onSelectThread: (id: string) => void;
   onCreateThread: (title: string, description: string, color: string) => Promise<void>;
+  onCreateMemory: (title: string, content: string) => Promise<void>;
   onToggleCapture: () => void;
   onRefresh: () => void;
   onFlushQueue: () => void;
@@ -97,6 +99,7 @@ export function DashboardPage({
   selectedMemoryIds,
   onSelectThread,
   onCreateThread,
+  onCreateMemory,
   onToggleCapture,
   onRefresh,
   onFlushQueue,
@@ -109,8 +112,10 @@ export function DashboardPage({
 }: DashboardPageProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [showModal, setShowModal] = useState(false);
+  const [showMemoryModal, setShowMemoryModal] = useState(false);
   const [queueSheetOpen, setQueueSheetOpen] = useState(false);
   const [modalError, setModalError] = useState<string | null>(null);
+  const [memoryModalError, setMemoryModalError] = useState<string | null>(null);
   const [threadSearch, setThreadSearch] = useState("");
   const [memorySearch, setMemorySearch] = useState("");
   
@@ -158,6 +163,16 @@ export function DashboardPage({
       setModalError(e instanceof Error ? e.message : "Failed to create thread");
     }
   }
+
+  async function handleCreateMemory(title: string, content: string) {
+    setMemoryModalError(null);
+    try {
+      await onCreateMemory(title, content);
+      setShowMemoryModal(false);
+    } catch (error) {
+      setMemoryModalError(error instanceof Error ? error.message : "Failed to save memory");
+    }
+  }
   
   function toggleMemoryExpanded(id: string) {
     setExpandedMemories(prev => {
@@ -182,6 +197,14 @@ export function DashboardPage({
           error={modalError}
           onClose={() => { setShowModal(false); setModalError(null); }}
           onCreate={handleCreate}
+        />
+      )}
+      {showMemoryModal && (
+        <CreateMemoryModal
+          loading={loading}
+          error={memoryModalError}
+          onClose={() => { setShowMemoryModal(false); setMemoryModalError(null); }}
+          onCreate={handleCreateMemory}
         />
       )}
 
@@ -403,7 +426,7 @@ export function DashboardPage({
             }}
           >
             <span className="material-symbols-outlined text-[14px]">add</span>
-            Save Text
+            Save Selection
           </button>
         </section>
 
@@ -543,23 +566,38 @@ export function DashboardPage({
               )}
             </div>
 
-            {/* Memory search */}
-            <div className="relative mb-3">
-              <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[15px]" style={{ color: "#5a5068" }}>search</span>
-              <input
-                className="w-full rounded-xl py-2 pl-8 pr-3 text-xs focus:outline-none transition-all"
+            {/* Memory search and manual creation */}
+            <div className="mb-3 flex items-center gap-2">
+              <div className="relative min-w-0 flex-1">
+                <span className="material-symbols-outlined absolute left-2.5 top-1/2 -translate-y-1/2 text-[15px]" style={{ color: "#5a5068" }}>search</span>
+                <input
+                  className="w-full rounded-xl py-2 pl-8 pr-3 text-xs focus:outline-none transition-all"
+                  style={{
+                    background: "rgba(20,20,34,0.6)",
+                    border: "1px solid #302840",
+                    color: "#e8e0f0",
+                    fontFamily: "Inter, sans-serif",
+                  }}
+                  onFocus={(e) => { e.currentTarget.style.borderColor = "#ff2d78"; e.currentTarget.style.boxShadow = "0 0 8px rgba(255,45,120,0.15)"; }}
+                  onBlur={(e) => { e.currentTarget.style.borderColor = "#302840"; e.currentTarget.style.boxShadow = "none"; }}
+                  placeholder="Search memories…"
+                  value={memorySearch}
+                  onChange={(e) => setMemorySearch(e.target.value)}
+                />
+              </div>
+              <button
+                onClick={() => { setMemoryModalError(null); setShowMemoryModal(true); }}
+                className="flex flex-shrink-0 items-center gap-1 whitespace-nowrap rounded-xl px-2.5 py-2 text-[10px] font-bold uppercase tracking-wider transition-all active:scale-95 hover:brightness-110"
                 style={{
-                  background: "rgba(20,20,34,0.6)",
-                  border: "1px solid #302840",
-                  color: "#e8e0f0",
-                  fontFamily: "Inter, sans-serif",
+                  background: "rgba(255,45,120,0.1)",
+                  border: "1px solid rgba(255,45,120,0.3)",
+                  color: "#ff2d78",
+                  fontFamily: "Space Grotesk, sans-serif",
                 }}
-                onFocus={(e) => { e.currentTarget.style.borderColor = "#ff2d78"; e.currentTarget.style.boxShadow = "0 0 8px rgba(255,45,120,0.15)"; }}
-                onBlur={(e) => { e.currentTarget.style.borderColor = "#302840"; e.currentTarget.style.boxShadow = "none"; }}
-                placeholder="Search memories…"
-                value={memorySearch}
-                onChange={(e) => setMemorySearch(e.target.value)}
-              />
+              >
+                <span className="material-symbols-outlined text-[14px]">add</span>
+                Create Memory
+              </button>
             </div>
 
             {filteredMemories.length === 0 ? (

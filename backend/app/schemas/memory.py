@@ -27,6 +27,11 @@ class MemoryRead(Timestamped):
     current_version: int
 
 
+class ManualMemoryCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=50)
+    content: str = Field(min_length=1, max_length=1000)
+
+
 class MemorySearchRequest(BaseModel):
     query: str = Field(min_length=1)
     thread_id: UUID | None = None
