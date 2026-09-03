@@ -1,6 +1,8 @@
 import * as Sentry from "@sentry/browser";
 import { browser } from "../shared/browser";
+import { sha256Hex } from "../shared/hash";
 import type { MessageRequest, MessageResponse } from "../shared/messages";
+import { getActiveThreadId } from "../shared/storage";
 import { buildState, completeEmailVerification, createManualMemory, createThread, enqueueEvent, flushQueue, getThreadMemories, getThreadSummary, listThreads, logout, saveApiSettings, searchMemories, selectThread, signInWithGoogle, signInWithPassword, signUp } from "./api";
 
 function normalizeApiOrigin(rawApiBaseUrl: string): string {
@@ -32,8 +34,68 @@ function shouldCaptureException(error: unknown): boolean {
   return !expectedMessages.includes(error.message);
 }
 
+const SAVE_TO_SHARED_MEMORY_MENU_ID = "saveToSharedMemory";
+
+async function ensureSaveToSharedMemoryMenu(): Promise<void> {
+  const menu = {
+    id: SAVE_TO_SHARED_MEMORY_MENU_ID,
+    title: "Save to Shared Memory",
+    contexts: ["selection"] as const,
+  };
+
+  try {
+    await browser.contextMenus.update(SAVE_TO_SHARED_MEMORY_MENU_ID, menu);
+  } catch {
+    await browser.contextMenus.create(menu);
+  }
+}
+
 browser.runtime.onInstalled.addListener(() => {
+  void ensureSaveToSharedMemoryMenu().catch((error) => {
+    if (shouldCaptureException(error)) {
+      Sentry.captureException(error);
+    }
+  });
   browser.alarms.create("flush-queue", { periodInMinutes: 1 });
+});
+
+browser.contextMenus.onClicked.addListener((info, tab) => {
+  if (info.menuItemId !== SAVE_TO_SHARED_MEMORY_MENU_ID) {
+    return;
+  }
+
+  const selectedText = info.selectionText?.trim() ?? "";
+  if (!selectedText) {
+    return;
+  }
+
+  void (async () => {
+    const threadId = await getActiveThreadId();
+    if (!threadId) {
+      throw new Error("Select a thread first");
+    }
+
+    let sourceSite: string | null = null;
+    if (tab?.url) {
+      try {
+        sourceSite = new URL(tab.url).hostname || null;
+      } catch {
+        sourceSite = null;
+      }
+    }
+
+    await enqueueEvent("selection", {
+      thread_id: threadId,
+      source_site: sourceSite,
+      source_url: tab?.url ?? null,
+      selected_text: selectedText,
+      selection_hash: await sha256Hex(selectedText),
+    });
+  })().catch((error) => {
+    if (shouldCaptureException(error)) {
+      Sentry.captureException(error);
+    }
+  });
 });
 
 browser.alarms.onAlarm.addListener((alarm) => {
