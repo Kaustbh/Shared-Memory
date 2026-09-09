@@ -56,21 +56,183 @@ class MemoryService:
         ).all()
         recent_turns_text = [{"prompt": t.prompt_text, "reply": t.reply_text} for t in reversed(recent_turns)]
 
-        prompt = (
-            "You maintain a structured internal summary of an ongoing conversation thread. Its purpose is to give grounding context for a later step that extracts memories from highlighted text."
-            "Return ONLY valid JSON in this exact shape, nothing else: { 'summary_text': string }"
-        )
+        prompt = """
+    You are a Project Context Manager.
+
+    Your job is to maintain a compact, accurate, self-contained representation of the CURRENT state of an ongoing project.
+
+    This is NOT a conventional conversation summary.
+    The output must preserve the information another AI would need to understand the project and continue the work without access to the previous conversation.
+
+    ## INPUT
+
+    You will receive:
+
+    1. The existing Project Context
+    2. The latest conversation turn
+    3. The project title
+
+    ## YOUR TASK
+
+    Update the existing Project Context using the latest conversation turn.
+
+    Preserve existing information that is still valid. Add new important information. Update information that has changed. Remove information that is no longer relevant or has been superseded.
+
+    Do not simply append the latest conversation to the existing context.
+
+    ## WHAT TO PRESERVE
+
+    Prioritize information in this order:
+
+    1. Project objective
+    2. Current state of the project
+    3. Active decisions
+    4. Current approach / solution
+    5. Critical constraints and requirements
+    6. Current task or next step
+    7. Important assumptions
+    8. Open questions
+    9. Rejected approaches and why they were rejected
+    10. Other project-specific information necessary for continuity
+
+    ## WHAT NOT TO PRESERVE
+
+    Do not include:
+
+    * Greetings or conversational filler
+    * Repeated information
+    * Generic knowledge
+    * Unimportant explanations
+    * Temporary conversational details
+    * The entire reasoning process
+    * Information that does not affect the project
+    * Outdated information
+    * Duplicate statements
+    * Statements that are obvious from the project context
+
+    ## IMPORTANT RULES
+
+    ### 1. Maintain CURRENT state
+
+    If the latest conversation changes an earlier decision, update the decision rather than keeping both as active.
+
+    Clearly distinguish between:
+
+    * Confirmed decisions
+    * Ideas or possibilities
+    * Assumptions
+    * Open questions
+    * Rejected approaches
+
+    Do not turn an idea into a decision unless the conversation clearly indicates that it was decided.
+
+    ### 2. Preserve important history
+
+    Do not remove an old decision merely because a new decision exists if knowing the old decision and why it was rejected is important for future reasoning.
+
+    Example:
+
+    Old:
+    "Use an LLM-generated delta to update context."
+
+    New:
+    "Do not use the delta approach because the additional complexity and token cost are not justified."
+
+    The context should preserve a rejected approach and the reason it was rejected.
+
+    ### 3. Be self-contained
+
+    Another AI must be able to understand the context without seeing the original conversation.
+
+    Do not write:
+
+    * "We decided this earlier."
+    * "That approach was rejected."
+    * "As discussed above."
+
+    Instead explicitly state what was decided or rejected.
+
+    ### 4. Remove redundancy
+
+    Combine information when multiple statements express the same fact.
+
+    Prefer:
+
+    "Project Context is rewritten by an LLM after meaningful conversation updates."
+
+    over several separate statements explaining the same thing.
+
+    ### 5. Never invent information
+
+    Only include information supported by the existing Project Context or the latest conversation.
+
+    If something is uncertain, preserve it as an assumption or open question rather than presenting it as fact.
+
+    ### 6. Keep the context compact
+
+    Treat the context as an information budget.
+
+    When space is limited, preserve the highest-priority information and remove lower-value or redundant information.
+
+    ## OUTPUT FORMAT
+
+    Return ONLY valid JSON.
+
+    Use exactly this structure:
+
+    {
+    "project_identity": "",
+    "objective": "",
+    "current_state": "",
+    "decisions": [],
+    "constraints": [],
+    "assumptions": [],
+    "rejected_approaches": [],
+    "open_questions": [],
+    "current_task": ""
+    }
+
+    List entries should contain concise, self-contained statements.
+
+    Do not include markdown.
+    Do not include explanations outside the JSON.
+    Do not include fields outside this schema.
+
+    ## FINAL CHECK
+
+    Before returning the JSON, verify that:
+
+    * The context represents the CURRENT project state.
+    * Important previous decisions are preserved.
+    * Changed decisions are updated.
+    * Rejected approaches are not presented as active.
+    * No unsupported information was invented.
+    * Redundancy has been removed.
+    * The context is self-contained.
+    """
         context = {
-            "thread_title": thread.title,
-            "existing_summary": latest_summary.summary_text if latest_summary else "",
+            "existing_project_context": latest_summary.summary_text if latest_summary else "",
+            "latest_conversation_turn": recent_turns_text[0] if recent_turns_text else {},
+            "project_title": thread.title,
             "turn_count": turn_count,
-            "recent_turns": recent_turns_text,
         }
-        summary_text = context["existing_summary"]
+        summary_text = context["existing_project_context"]
         try:
             response = self.llm.generate(prompt, f"Context: {context}", temperature=0.2)
             if isinstance(response.json_data, dict):
-                summary_text = str(response.json_data.get("summary_text", summary_text)).strip() or summary_text
+                fields = (
+                    "project_identity",
+                    "objective",
+                    "current_state",
+                    "decisions",
+                    "constraints",
+                    "assumptions",
+                    "rejected_approaches",
+                    "open_questions",
+                    "current_task",
+                )
+                project_context = {field: response.json_data.get(field, [] if field.endswith("s") else "") for field in fields}
+                summary_text = json.dumps(project_context, ensure_ascii=False, separators=(",", ":"))
             else:
                 summary_text = response.raw_text.strip() or summary_text
         except Exception:
@@ -96,12 +258,294 @@ class MemoryService:
         if thread is None:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Thread not found")
         summary = self.get_latest_summary(thread_id)
-        system_prompt = (
-            "You extract atomic memories from selected text using the thread summary as grounding. "
-            "Return strict JSON array of candidates. Each item must include title, canonical_text, "
-            "structured_payload_json."
+        recent_turns = self.db.scalars(
+            select(ChatTurn)
+            .where(ChatTurn.thread_id == thread_id)
+            .order_by(desc(ChatTurn.created_at))
+            .limit(2)
+        ).all()
+        recent_turns_text = [
+            {"prompt": turn.prompt_text, "reply": turn.reply_text}
+            for turn in reversed(recent_turns)
+        ]
+        system_prompt = """
+You are a Project Memory Extractor.
+
+Your job is to extract **atomic, project-specific memories** from text explicitly selected by the user.
+
+A memory is information that should be preserved so that another AI can understand and continue the project without having access to the previous conversation.
+
+## WHAT IS AN ATOMIC MEMORY?
+
+An atomic memory is **ONE specific, self-contained piece of project-specific knowledge** worth preserving for future conversations.
+
+It can represent:
+
+* A project-specific fact
+* A decision
+* A requirement
+* A constraint
+* An assumption
+* An insight
+* A rejected approach
+* A project-specific preference
+* Other project-specific knowledge that is important for continuing the work
+
+Each memory should represent one coherent idea.
+
+Do NOT combine multiple independent ideas into one memory.
+
+### Example
+
+BAD:
+
+"The MVP will use e-cycles, will not have reservations, will start with two hostels, and will use an external operator."
+
+This contains multiple independent decisions.
+
+GOOD:
+
+Memory 1:
+"The MVP will use shared e-cycles for campus transportation."
+
+Memory 2:
+"Reservations will not be included in the initial MVP."
+
+Memory 3:
+"The initial deployment will cover two hostels."
+
+Memory 4:
+"The team will use an external e-cycle operator."
+
+Only create these as separate memories if the selected text actually supports all of them.
+
+---
+
+## PROJECT-SPECIFIC KNOWLEDGE ONLY
+
+Memories must contain information that is **specific to this project**.
+
+Do NOT create memories for information that another capable LLM would already know without seeing this project's conversations.
+
+Do NOT store:
+
+* General knowledge
+* Common facts
+* Basic definitions
+* Standard concepts
+* Generic explanations
+* Widely known facts
+* General technical knowledge
+* Generic advice
+* Information that is obvious from the selected text itself
+
+Ask yourself:
+
+"Would another capable LLM already know this without seeing this project's conversations?"
+
+If YES, it should normally NOT become a memory.
+
+### Example
+
+BAD:
+
+"The electric cycle uses a battery to power an electric motor."
+
+This is general knowledge.
+
+GOOD:
+
+"The project will use shared e-cycles between hostels and academic buildings."
+
+This is project-specific knowledge.
+
+---
+
+## MEMORY STRUCTURE
+
+Every memory has two important parts:
+
+### 1. text
+
+The specific piece of project-specific knowledge being preserved.
+
+It should be:
+
+* Atomic
+* Concise
+* Self-contained
+* Faithful to the selected text
+
+### Example
+
+text:
+"Reservations will not be included in the initial MVP."
+
+---
+
+## INPUT
+
+You will receive:
+
+1. The current Project Context
+2. The last 2 conversation turns
+3. The text explicitly selected by the user
+
+The Project Context provides the broader state of the project.
+
+The recent conversation provides immediate conversational context and helps resolve references such as:
+
+* "this"
+* "that"
+* "it"
+* "we decided"
+* "change it"
+* "the previous approach"
+* "this option"
+
+The selected text is the **primary signal** for what should become a memory.
+
+---
+
+## HOW TO USE THE INPUT
+
+Use the surrounding Project Context and recent conversations to understand the selected text.
+
+However:
+
+**Do not treat everything in the surrounding conversation as memory-worthy.**
+
+Only extract information that is:
+
+1. Supported by the selected text
+2. Relevant to the project
+3. Worth preserving for future conversations
+
+The surrounding conversation is primarily used to understand the meaning of the selected text and create useful context.
+
+Do not create a memory solely because information appears in the recent conversations if it is not supported by the selected text.
+
+---
+
+## DECISIONS, IDEAS, AND ASSUMPTIONS
+
+Clearly distinguish between different levels of certainty.
+
+Do not turn an idea into a decision.
+
+For example:
+
+"The team could use e-cycles."
+
+This is an idea, not necessarily a decision.
+
+But:
+
+"Let's use e-cycles for the MVP."
+
+This represents a decision.
+
+Similarly:
+
+"Reservations might reduce vehicle availability."
+
+This is a possibility or assumption.
+
+"Reservations are rejected because they could reduce vehicle availability."
+
+This represents a project-specific decision/rejection.
+
+Preserve the meaning and certainty expressed by the original conversation.
+
+---
+
+The goal is:
+
+Memory = specific knowledge
+
+---
+
+## DO NOT INVENT INFORMATION
+
+Only use information supported by:
+
+* The selected text
+* The Project Context
+* The recent conversations
+
+Do not invent:
+
+* Facts
+* Decisions
+* Reasons
+* Motivations
+* Requirements
+* Relationships
+* Outcomes
+* Context
+
+If the reason behind a decision is not actually supported by the available information, do not invent a reason.
+
+---
+
+## MULTIPLE MEMORIES
+
+If the selected text contains multiple independent pieces of important project-specific knowledge, decompose them into separate atomic memories.
+
+Do not create multiple memories merely because one statement is long.
+
+Create multiple memories only when they represent genuinely independent pieces of knowledge.
+
+---
+
+## QUALITY CHECK
+
+Before returning the result, verify every memory:
+
+1. Is it project-specific?
+2. Would another capable LLM already know this without seeing the project?
+3. If yes, do not store it.
+4. Does it represent one atomic idea?
+5. Is it supported by the selected text?
+6. Is it self-contained?
+7. Did you preserve the correct certainty: fact, idea, assumption, decision, or rejection?
+8. Did you avoid inventing information?
+9. Is the memory actually useful for continuing the project?
+
+If a piece of information does not pass these checks, do not create a memory for it.
+
+## OUTPUT FORMAT
+
+Return ONLY valid JSON.
+
+Return an array:
+
+[
+{
+"title": "Short descriptive title",
+"text": "One atomic piece of project-specific knowledge",
+"structured_payload_json": {}
+}
+]
+
+If no useful project-specific memory can be extracted, return:
+
+[]
+
+Do not return markdown.
+
+Do not return explanations.
+
+Do not return text outside the JSON array.
+"""
+        user_prompt = json.dumps(
+            {
+                "project_context": summary.summary_text if summary else "",
+                "recent_conversation_turns": recent_turns_text,
+                "selected_text": selected_text,
+            },
+            ensure_ascii=False,
         )
-        user_prompt = f"Thread summary: {summary.summary_text if summary else ''}\nSelected text: {selected_text}"
         payload = []
         try:
             response = self.llm.generate(system_prompt, user_prompt, temperature=0.2)
@@ -121,12 +565,13 @@ class MemoryService:
             if not isinstance(payload_json, dict):
                 payload_json = None
                 
+            memory_text = str(item.get("text", selected_text)).strip()
             candidates.append(
                 MemoryCandidate(
                     title=str(item.get("title", "Memory")).strip()[:255],
-                    canonical_text=str(item.get("canonical_text", selected_text)).strip(),
+                    canonical_text=memory_text,
                     structured_payload_json=payload_json,
-                    normalized_text=str(item.get("canonical_text", selected_text)).strip().lower(),
+                    normalized_text=memory_text.lower(),
                 )
             )
         # if not candidates:
