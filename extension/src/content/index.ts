@@ -8,8 +8,215 @@ let lastSnapshotKey = "";
 let lastSelectionKey = "";
 let scanTimer: number | undefined;
 let userJustSentPrompt = false;
-let isCapturingEnabled = false;
+const CAPTURE_STATE_KEY = "shared-memory-auto-capture-enabled";
+let isCapturingEnabled = readStoredCaptureState();
 let contextInvalidated = false;
+
+const notificationHostId = "shared-memory-capture-notification";
+let notificationHost: HTMLDivElement | null = null;
+let notificationRoot: ShadowRoot | null = null;
+let notificationInput: HTMLElement | HTMLTextAreaElement | null = null;
+let notificationInputWrapper: HTMLElement | null = null;
+let notificationHideTimer: number | undefined;
+let notificationInteractionPending = false;
+
+function readStoredCaptureState(): boolean {
+  return sessionStorage.getItem(CAPTURE_STATE_KEY) === "true";
+}
+
+function persistCaptureState(): void {
+  if (isCapturingEnabled) {
+    sessionStorage.setItem(CAPTURE_STATE_KEY, "true");
+  } else {
+    sessionStorage.removeItem(CAPTURE_STATE_KEY);
+  }
+}
+
+function syncCaptureStateFromStorage(): boolean {
+  isCapturingEnabled = readStoredCaptureState();
+  return isCapturingEnabled;
+}
+
+function removeCaptureNotification(): void {
+  window.clearTimeout(notificationHideTimer);
+  const host = notificationHost;
+  notificationHost = null;
+  notificationRoot = null;
+  notificationInput = null;
+  notificationInputWrapper = null;
+  notificationInteractionPending = false;
+
+  if (host?.parentNode) {
+    try {
+      host.parentNode.removeChild(host);
+    } catch {
+      // The page may have detached the host during a focus transition.
+    }
+  }
+}
+
+function positionCaptureNotification(): void {
+  if (!notificationHost || !notificationRoot || !notificationInput?.isConnected) {
+    return;
+  }
+  const rect = notificationInput.getBoundingClientRect();
+  const pill = notificationRoot.querySelector(".pill");
+  const pillRect = pill?.getBoundingClientRect();
+  if (!pillRect) {
+    return;
+  }
+
+  const edge = 12;
+  const gap = 14;
+  const preferredTop = rect.top - pillRect.height - gap;
+  const top = Math.max(preferredTop, edge);
+  const preferredLeft = rect.left + (rect.width - pillRect.width) / 2;
+  const left = Math.min(
+    Math.max(preferredLeft, edge),
+    window.innerWidth - pillRect.width - edge,
+  );
+  notificationHost.style.top = `${top + window.scrollY}px`;
+  notificationHost.style.left = `${left + window.scrollX}px`;
+}
+
+function renderCaptureNotification(input: HTMLElement | HTMLTextAreaElement): void {
+  notificationInput = input;
+  notificationInputWrapper = input.parentElement;
+  if (!notificationHost) {
+    notificationHost = document.createElement("div");
+    notificationHost.id = notificationHostId;
+    notificationHost.style.position = "absolute";
+    notificationHost.style.zIndex = "2147483647";
+    notificationHost.style.display = "block";
+    notificationHost.style.visibility = "visible";
+    notificationHost.style.width = "max-content";
+    notificationHost.style.height = "auto";
+    notificationHost.style.pointerEvents = "auto";
+    document.body.appendChild(notificationHost);
+
+    const shadowRoot = notificationHost.attachShadow({ mode: "closed" });
+    notificationRoot = shadowRoot;
+    const style = document.createElement("style");
+    style.textContent = `
+      :host { all: initial; }
+      .pill {
+        align-items: center;
+        border: 1px solid color-mix(in srgb, var(--accent, #7ee7c5) 32%, transparent);
+        border-radius: 999px;
+        box-shadow: 0 8px 24px rgba(7, 17, 31, 0.24);
+        cursor: default;
+        display: inline-flex;
+        font: 600 12px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+        gap: 6px;
+        max-width: min(360px, calc(100vw - 24px));
+        padding: 7px 11px;
+        transition: opacity 180ms ease, transform 180ms ease;
+        white-space: nowrap;
+      }
+      .active { background: rgba(126, 231, 197, 0.16); color: #7ee7c5; }
+      .inactive { background: rgba(242, 198, 109, 0.16); border-color: rgba(242, 198, 109, 0.42); color: #f2c66d; cursor: pointer; pointer-events: auto; }
+      .visible { opacity: 1; transform: translateY(0); }
+      .hidden { opacity: 0; transform: translateY(4px); }
+    `;
+    shadowRoot.appendChild(style);
+    const pill = document.createElement("button");
+    pill.type = "button";
+    pill.className = "pill";
+    shadowRoot.appendChild(pill);
+    const toggleFromPill = (): void => {
+      isCapturingEnabled = !readStoredCaptureState();
+      persistCaptureState();
+      showCaptureNotification(input);
+    };
+    pill.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      notificationInteractionPending = true;
+      toggleFromPill();
+    });
+  }
+
+  showCaptureNotification(input);
+}
+
+function showCaptureNotification(input: HTMLElement | HTMLTextAreaElement): void {
+  if (!notificationRoot) {
+    return;
+  }
+  syncCaptureStateFromStorage();
+  const pill = notificationRoot.querySelector(".pill") as HTMLButtonElement | null;
+  if (!pill) {
+    return;
+  }
+  window.clearTimeout(notificationHideTimer);
+  pill.className = `pill ${isCapturingEnabled ? "active" : "inactive"} visible`;
+  pill.textContent = isCapturingEnabled ? "🟢 Auto-Capture Active" : "⚠️ Auto-Capture is Off. Click to turn ON";
+  positionCaptureNotification();
+  if (isCapturingEnabled) {
+    notificationHideTimer = window.setTimeout(removeCaptureNotification, 1500);
+  }
+}
+
+function handleComposerFocus(event: Event): void {
+  const target = event.target;
+  const activeElement = document.activeElement;
+  const input = target instanceof HTMLTextAreaElement
+    ? target
+    : target instanceof HTMLElement && target.isContentEditable
+      ? target
+      : activeElement instanceof HTMLTextAreaElement
+        ? activeElement
+        : activeElement instanceof HTMLElement && activeElement.isContentEditable
+          ? activeElement
+          : adapter.getComposerElement();
+  if (!input) {
+    return;
+  }
+  renderCaptureNotification(input);
+  void safeSendMessage({ type: "capture/status" }).then((response) => {
+    const activeElement = document.activeElement;
+    const inputIsActive = input.isConnected && (
+      activeElement === input || input.contains(activeElement)
+    );
+    if (!inputIsActive) {
+      removeCaptureNotification();
+      return;
+    }
+    if (response?.ok) {
+      syncCaptureStateFromStorage();
+      renderCaptureNotification(input);
+    }
+  });
+}
+
+function handleComposerBlur(event: FocusEvent): void {
+  if (notificationInteractionPending) {
+    return;
+  }
+  const relatedTarget = event.relatedTarget as Node | null;
+  if (!notificationHost?.contains(relatedTarget) && !notificationRoot?.contains(relatedTarget)) {
+    removeCaptureNotification();
+  }
+}
+
+function handleGlobalMouseDown(event: MouseEvent): void {
+  if (!notificationHost) {
+    return;
+  }
+  const target = event.target;
+  const insideInputWrapper = target instanceof Node && notificationInputWrapper?.contains(target);
+  const insideNotification = target instanceof Node && notificationHost.contains(target);
+  if (insideNotification) {
+    notificationInteractionPending = true;
+    window.setTimeout(() => {
+      notificationInteractionPending = false;
+    }, 0);
+    return;
+  }
+  if (!insideInputWrapper && !insideNotification) {
+    removeCaptureNotification();
+  }
+}
 
 /**
  * Returns true if the extension context is still valid.
@@ -143,6 +350,12 @@ function observePage(): void {
   const observer = new MutationObserver(() => scan());
   observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   window.addEventListener("focus", () => scan());
+  window.addEventListener("focus", handleComposerFocus, { capture: true });
+  window.addEventListener("input", handleComposerFocus, { capture: true });
+  window.addEventListener("blur", handleComposerBlur, { capture: true });
+  document.addEventListener("mousedown", handleGlobalMouseDown, { capture: true });
+  window.addEventListener("resize", positionCaptureNotification);
+  window.addEventListener("scroll", positionCaptureNotification, { capture: true });
   window.addEventListener("selectionchange", () => {
     const selection = adapter.getSelectionText();
     if (!selection) {
@@ -171,14 +384,16 @@ browser.runtime.onMessage.addListener(async (message: { type: string; text?: str
     return { ok: true };
   }
   if (message.type === "capture/status") {
-    return { ok: true, enabled: isCapturingEnabled };
+    return { ok: true, enabled: syncCaptureStateFromStorage() };
   }
   if (message.type === "capture/toggle") {
-    isCapturingEnabled = !isCapturingEnabled;
+    isCapturingEnabled = !readStoredCaptureState();
+    persistCaptureState();
     return { ok: true, enabled: isCapturingEnabled };
   }
   if (message.type === "capture/disable") {
     isCapturingEnabled = false;
+    persistCaptureState();
     return { ok: true, enabled: isCapturingEnabled };
   }
   return { ok: false, error: "Unsupported content-script message" };

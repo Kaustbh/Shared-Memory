@@ -161,6 +161,9 @@ export function CreateThreadModal({ loading, error, onClose, onCreate }: CreateT
                   onChange={(e) => setDescription(e.target.value)}
                 />
               </div>
+              <div className="flex justify-end mt-0.5">
+                <span style={{ fontSize: "0.6rem", color: "#374151" }}>{description.length} / 200</span>
+              </div>
             </div>
 
             {/* Color Picker */}

@@ -110,13 +110,13 @@ export function CreateMemoryModal({ loading, error, onClose, onCreate }: CreateM
                 style={{ background: "#1a1c24", border: "1px solid #2d303a", color: "#e5e7eb", fontFamily: "Inter, sans-serif", fontSize: "0.8rem" }}
                 placeholder="Write the information you want to remember..."
                 rows={5}
-                maxLength={1000}
+                maxLength={5000}
                 value={content}
                 onChange={(event) => setContent(event.target.value)}
                 required
               />
               <div className="flex justify-end mt-0.5">
-                <span style={{ fontSize: "0.6rem", color: "#374151" }}>{content.length} / 1000</span>
+                <span style={{ fontSize: "0.6rem", color: "#374151" }}>{content.length} / 5000</span>
               </div>
             </div>
           </div>

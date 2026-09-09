@@ -57,7 +57,7 @@ class MemoryService:
         recent_turns_text = [{"prompt": t.prompt_text, "reply": t.reply_text} for t in reversed(recent_turns)]
 
         prompt = (
-            "You maintain a structured internal summary of an ongoing conversation thread. This summary is never shown to the user. Its only purpose is to give grounding context for a later step that extracts memories from highlighted text."
+            "You maintain a structured internal summary of an ongoing conversation thread. Its purpose is to give grounding context for a later step that extracts memories from highlighted text."
             "Return ONLY valid JSON in this exact shape, nothing else: { 'summary_text': string }"
         )
         context = {

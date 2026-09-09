@@ -16,6 +16,7 @@ export interface ConversationSnapshot {
 export interface SiteAdapter {
   site: SiteName;
   matches(): boolean;
+  getComposerElement(): HTMLElement | HTMLTextAreaElement | null;
   getConversationId(): string | null;
   getLatestSnapshot(): ConversationSnapshot | null;
   getSelectionText(): string;
@@ -54,6 +55,7 @@ function createChatGPTAdapter(): SiteAdapter {
     matches() {
       return true;
     },
+    getComposerElement: composerElement,
     getConversationId() {
       return window.location.pathname || null;
     },
@@ -160,6 +162,7 @@ function createClaudeAdapter(): SiteAdapter {
     matches() {
       return true;
     },
+    getComposerElement: composerElement,
     getConversationId() {
       return getClaudeConversationId();
     },
@@ -221,6 +224,7 @@ function createGeminiAdapter(): SiteAdapter {
     matches() {
       return true;
     },
+    getComposerElement: composerElement,
     getConversationId() {
       const match = window.location.pathname.match(/\/app\/([^/?#]+)/);
       return match ? match[1] : window.location.pathname || null;
@@ -288,6 +292,7 @@ function createFallbackAdapter(): SiteAdapter {
     matches() {
       return true;
     },
+    getComposerElement: composerElement,
     getConversationId() {
       return window.location.pathname || null;
     },
