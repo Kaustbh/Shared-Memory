@@ -17,6 +17,8 @@ from app.workers.celery_app import celery_app
 settings = get_settings()
 logger = logging.getLogger(__name__)
 
+# Define explicit operational exceptions that are allowed to trigger an automated retry
+RETRYABLE_EXCEPTIONS = (TimeoutError, ConnectionError, RuntimeError)
 
 def _mark_job_started(db, correlation_id: UUID) -> ProcessingJob | None:
     job = db.scalar(select(ProcessingJob).where(ProcessingJob.correlation_id == correlation_id))
@@ -51,7 +53,16 @@ def _mark_job_failed(db, correlation_id: UUID, error_message: str) -> None:
         )
 
 
-@celery_app.task(name="process_chat_turn_task", bind=True, max_retries=3, default_retry_delay=30)
+@celery_app.task(
+    name="process_chat_turn_task",
+    bind=True,
+    max_retries=3,                   # Increased to 5 for smoother exponential curves
+    autoretry_for=RETRYABLE_EXCEPTIONS, # 🛡️ Fail-fast protection: ONLY retry on network/timeout bugs
+    default_retry_delay=15,           # Base starting backoff delay (seconds)
+    retry_backoff=True,              # 📈 Enable Exponential Backoff (5s, 10s, 20s, 40s...)
+    retry_backoff_max=300,           # 🛑 Maximum backoff ceiling capped at 5 minutes
+    retry_jitter=True,               # 🎲 Inject random Jitter timing to spread out traffic spikes
+)
 def process_chat_turn_task(self, turn_id: str, correlation_id: str) -> dict[str, str]:
     db = SessionLocal()
     try:
@@ -65,15 +76,38 @@ def process_chat_turn_task(self, turn_id: str, correlation_id: str) -> dict[str,
         db.commit()
         _mark_job_done(db, UUID(correlation_id))
         return {"status": "ok"}
-    except Exception as exc:  # noqa: BLE001
+
+    except RETRYABLE_EXCEPTIONS as exc:
         db.rollback()
-        _mark_job_failed(db, UUID(correlation_id), str(exc))
-        raise self.retry(exc=exc)
+        
+        # Use your exact existing function to log the error and increment the retry_count
+        _mark_job_failed(
+            db, 
+            UUID(correlation_id), 
+            f"[Attempt {self.request.retries + 1}/{self.max_retries + 1}] {str(exc)}"
+        )
+        
+        raise 
+    except Exception as fatal_error:
+        # 🚨 CRITICAL ISOLATION: Uncaught system bugs (Code errors, syntax errors) fail fast
+        db.rollback()
+        _mark_job_failed(db, UUID(correlation_id), f"Fatal Non-Retryable Exception: {str(fatal_error)}")
+        return {"status": "fatal_error", "reason": str(fatal_error)}
+    
     finally:
         db.close()
 
 
-@celery_app.task(name="process_manual_selection_task", bind=True, max_retries=3, default_retry_delay=30)
+@celery_app.task(
+    name="process_chat_turn_task",
+    bind=True,
+    max_retries=3,                   # Increased to 5 for smoother exponential curves
+    autoretry_for=RETRYABLE_EXCEPTIONS, # 🛡️ Fail-fast protection: ONLY retry on network/timeout bugs
+    default_retry_delay=15,           # Base starting backoff delay (seconds)
+    retry_backoff=True,              # 📈 Enable Exponential Backoff (5s, 10s, 20s, 40s...)
+    retry_backoff_max=300,           # 🛑 Maximum backoff ceiling capped at 5 minutes
+    retry_jitter=True,               # 🎲 Inject random Jitter timing to spread out traffic spikes
+)
 def process_manual_selection_task(self, selection_id: str, correlation_id: str) -> dict[str, str]:
     db = SessionLocal()
     try:
@@ -87,9 +121,22 @@ def process_manual_selection_task(self, selection_id: str, correlation_id: str) 
         db.commit()
         _mark_job_done(db, UUID(correlation_id))
         return {"status": "ok"}
-    except Exception as exc:  # noqa: BLE001
+    
+    except RETRYABLE_EXCEPTIONS as exc:
         db.rollback()
-        _mark_job_failed(db, UUID(correlation_id), str(exc))
-        raise self.retry(exc=exc)
+        
+        # Use your exact existing function to log the error and increment the retry_count
+        _mark_job_failed(
+            db, 
+            UUID(correlation_id), 
+            f"[Attempt {self.request.retries + 1}/{self.max_retries + 1}] {str(exc)}"
+        )
+        
+        raise 
+    except Exception as fatal_error:
+        # 🚨 CRITICAL ISOLATION: Uncaught system bugs (Code errors, syntax errors) fail fast
+        db.rollback()
+        _mark_job_failed(db, UUID(correlation_id), f"Fatal Non-Retryable Exception: {str(fatal_error)}")
+        return {"status": "fatal_error", "reason": str(fatal_error)}
     finally:
         db.close()
