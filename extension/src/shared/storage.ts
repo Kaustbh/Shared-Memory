@@ -7,6 +7,7 @@ const KEYS = {
   threads: "threads",
   activeThreadId: "activeThreadId",
   queue: "queue",
+  captureEnabled: "shared-memory-auto-capture-enabled",
 } as const;
 
 export interface StoredAuth {
@@ -70,5 +71,14 @@ export async function getQueue(): Promise<StoredQueueItem[]> {
 
 export async function setQueue(queue: StoredQueueItem[]): Promise<void> {
   await browser.storage.local.set({ [KEYS.queue]: queue });
+}
+
+export async function getCaptureEnabled(): Promise<boolean> {
+  const result = await browser.storage.local.get(KEYS.captureEnabled);
+  return result[KEYS.captureEnabled] === true;
+}
+
+export async function setCaptureEnabled(enabled: boolean): Promise<void> {
+  await browser.storage.local.set({ [KEYS.captureEnabled]: enabled });
 }
 

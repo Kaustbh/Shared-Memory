@@ -1,5 +1,6 @@
 import { browser } from "../shared/browser";
 import { sha256Hex } from "../shared/hash";
+import { getCaptureEnabled, setCaptureEnabled } from "../shared/storage";
 import type { ConversationSnapshot, SiteAdapter } from "./adapters";
 import { createAdapter } from "./adapters";
 
@@ -8,8 +9,9 @@ let lastSnapshotKey = "";
 let lastSelectionKey = "";
 let scanTimer: number | undefined;
 let userJustSentPrompt = false;
-const CAPTURE_STATE_KEY = "shared-memory-auto-capture-enabled";
-let isCapturingEnabled = readStoredCaptureState();
+let isCapturingEnabled = false;
+let captureStateLoaded = false;
+let isAuthenticated = false;
 let contextInvalidated = false;
 
 const notificationHostId = "shared-memory-capture-notification";
@@ -19,26 +21,46 @@ let notificationInput: HTMLElement | HTMLTextAreaElement | null = null;
 let notificationInputWrapper: HTMLElement | null = null;
 let notificationHideTimer: number | undefined;
 let notificationInteractionPending = false;
+let pageScrollListenerBound = false;
+let notificationGeneration = 0;
 
-function readStoredCaptureState(): boolean {
-  return sessionStorage.getItem(CAPTURE_STATE_KEY) === "true";
-}
-
-function persistCaptureState(): void {
-  if (isCapturingEnabled) {
-    sessionStorage.setItem(CAPTURE_STATE_KEY, "true");
-  } else {
-    sessionStorage.removeItem(CAPTURE_STATE_KEY);
-  }
-}
-
-function syncCaptureStateFromStorage(): boolean {
-  isCapturingEnabled = readStoredCaptureState();
+async function syncCaptureStateFromStorage(): Promise<boolean> {
+  isCapturingEnabled = await getCaptureEnabled();
+  captureStateLoaded = true;
   return isCapturingEnabled;
+}
+
+async function syncAuthenticationState(): Promise<boolean> {
+  const response = await safeSendMessage({ type: "state/get" });
+  const state = response?.ok && response.state && typeof response.state === "object"
+    ? response.state as { authenticated?: boolean }
+    : null;
+  isAuthenticated = state?.authenticated === true;
+  if (!isAuthenticated) {
+    removeCaptureNotification();
+  }
+  return isAuthenticated;
+}
+
+function handlePageScroll(): void {
+  removeCaptureNotification();
+}
+
+function bindPageScrollListener(): void {
+  if (pageScrollListenerBound) {
+    return;
+  }
+  window.addEventListener("scroll", handlePageScroll, { capture: true, passive: true });
+  pageScrollListenerBound = true;
 }
 
 function removeCaptureNotification(): void {
   window.clearTimeout(notificationHideTimer);
+  notificationGeneration += 1;
+  if (pageScrollListenerBound) {
+    window.removeEventListener("scroll", handlePageScroll, true);
+    pageScrollListenerBound = false;
+  }
   const host = notificationHost;
   notificationHost = null;
   notificationRoot = null;
@@ -60,7 +82,7 @@ function positionCaptureNotification(): void {
     return;
   }
   const rect = notificationInput.getBoundingClientRect();
-  const pill = notificationRoot.querySelector(".pill");
+  const pill = notificationRoot.querySelector(".pill-container");
   const pillRect = pill?.getBoundingClientRect();
   if (!pillRect) {
     return;
@@ -77,6 +99,65 @@ function positionCaptureNotification(): void {
   );
   notificationHost.style.top = `${top + window.scrollY}px`;
   notificationHost.style.left = `${left + window.scrollX}px`;
+}
+
+function setNotificationInteractionPending(): void {
+  notificationInteractionPending = true;
+  window.setTimeout(() => {
+    notificationInteractionPending = false;
+  }, 0);
+}
+
+async function insertThreadMemories(input: HTMLElement | HTMLTextAreaElement): Promise<void> {
+  if (!isAuthenticated) {
+    return;
+  }
+  const generation = notificationGeneration;
+  const stateResponse = await safeSendMessage({ type: "state/get" });
+  if (generation !== notificationGeneration || !notificationRoot) {
+    return;
+  }
+  const state = stateResponse?.ok && stateResponse.state && typeof stateResponse.state === "object"
+    ? stateResponse.state as { authenticated?: boolean; activeThreadId?: string | null }
+    : null;
+  if (!state?.authenticated) {
+    isAuthenticated = false;
+    removeCaptureNotification();
+    return;
+  }
+  const threadId = state?.activeThreadId ?? null;
+  if (!threadId) {
+    return;
+  }
+
+  const response = await safeSendMessage({ type: "thread/memories", threadId });
+  if (generation !== notificationGeneration || !notificationRoot) {
+    return;
+  }
+  if (!response?.ok || !Array.isArray(response.result)) {
+    return;
+  }
+
+  const memories = (response.result as unknown[]).filter(
+    (memory: unknown): memory is { id: string; title: string; canonical_text: string } =>
+      Boolean(memory && typeof memory === "object" &&
+        typeof (memory as { id?: unknown }).id === "string" &&
+        typeof (memory as { title?: unknown }).title === "string" &&
+        typeof (memory as { canonical_text?: unknown }).canonical_text === "string" &&
+        (memory as { canonical_text: string }).canonical_text.trim()),
+  );
+  if (memories.length === 0 || !input.isConnected) {
+    return;
+  }
+  const memoryText = memories
+    .map((memory) => `${memory.title}\n${memory.canonical_text}`)
+    .join("\n\n");
+  const activeInput = notificationInput ?? input;
+  if (!activeInput.isConnected) {
+    return;
+  }
+  activeInput.focus();
+  await adapter.insertText(`${memoryText}\n`);
 }
 
 function renderCaptureNotification(input: HTMLElement | HTMLTextAreaElement): void {
@@ -99,40 +180,70 @@ function renderCaptureNotification(input: HTMLElement | HTMLTextAreaElement): vo
     const style = document.createElement("style");
     style.textContent = `
       :host { all: initial; }
-      .pill {
+      .pill-container {
         align-items: center;
         border: 1px solid color-mix(in srgb, var(--accent, #7ee7c5) 32%, transparent);
         border-radius: 999px;
         box-shadow: 0 8px 24px rgba(7, 17, 31, 0.24);
-        cursor: default;
+        display: inline-flex;
+        height: 32px;
+        max-width: min(360px, calc(100vw - 24px));
+        padding: 2px 4px;
+        white-space: nowrap;
+      }
+      .pill-segment {
+        align-items: center;
+        background: transparent;
+        border: 0;
+        border-radius: 999px;
+        color: #e2e8f0;
+        cursor: pointer;
         display: inline-flex;
         font: 600 12px/1.2 -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
         gap: 6px;
-        max-width: min(360px, calc(100vw - 24px));
-        padding: 7px 11px;
-        transition: opacity 180ms ease, transform 180ms ease;
-        white-space: nowrap;
+        height: 28px;
+        padding: 4px 10px;
+        transition: color 180ms ease, background 180ms ease;
       }
-      .active { background: rgba(126, 231, 197, 0.16); color: #7ee7c5; }
-      .inactive { background: rgba(242, 198, 109, 0.16); border-color: rgba(242, 198, 109, 0.42); color: #f2c66d; cursor: pointer; pointer-events: auto; }
-      .visible { opacity: 1; transform: translateY(0); }
-      .hidden { opacity: 0; transform: translateY(4px); }
+      .pill-segment:hover { background: rgba(255, 255, 255, 0.06); color: #7ee7c5; }
+      .status-active { color: #7ee7c5; }
+      .status-inactive { color: rgba(252, 211, 77, 0.9); }
+      .divider { background: rgba(71, 85, 105, 0.6); height: 14px; margin: 0 2px; width: 1px; }
     `;
     shadowRoot.appendChild(style);
-    const pill = document.createElement("button");
-    pill.type = "button";
-    pill.className = "pill";
-    shadowRoot.appendChild(pill);
-    const toggleFromPill = (): void => {
-      isCapturingEnabled = !readStoredCaptureState();
-      persistCaptureState();
+    const container = document.createElement("div");
+    container.className = "pill-container";
+    const statusButton = document.createElement("button");
+    statusButton.type = "button";
+    statusButton.className = "pill-segment status-button";
+    const statusIcon = document.createElement("span");
+    const statusText = document.createElement("span");
+    statusButton.append(statusIcon, statusText);
+    const divider = document.createElement("div");
+    divider.className = "divider";
+    divider.setAttribute("aria-hidden", "true");
+    const memoryButton = document.createElement("button");
+    memoryButton.type = "button";
+    memoryButton.className = "pill-segment memory-button";
+    memoryButton.innerHTML = "<span>🧠</span><span>Insert Memory</span>";
+    container.append(statusButton, divider, memoryButton);
+    shadowRoot.append(container);
+    const toggleFromPill = async (): Promise<void> => {
+      isCapturingEnabled = !(await getCaptureEnabled());
+      await setCaptureEnabled(isCapturingEnabled);
       showCaptureNotification(input);
     };
-    pill.addEventListener("pointerdown", (event) => {
+    statusButton.addEventListener("pointerdown", (event) => {
       event.preventDefault();
       event.stopPropagation();
-      notificationInteractionPending = true;
-      toggleFromPill();
+      setNotificationInteractionPending();
+      void toggleFromPill();
+    });
+    memoryButton.addEventListener("pointerdown", (event) => {
+      event.preventDefault();
+      event.stopPropagation();
+      setNotificationInteractionPending();
+      void insertThreadMemories(input);
     });
   }
 
@@ -143,18 +254,21 @@ function showCaptureNotification(input: HTMLElement | HTMLTextAreaElement): void
   if (!notificationRoot) {
     return;
   }
-  syncCaptureStateFromStorage();
-  const pill = notificationRoot.querySelector(".pill") as HTMLButtonElement | null;
-  if (!pill) {
+  const statusButton = notificationRoot.querySelector(".status-button") as HTMLButtonElement | null;
+  const statusIcon = statusButton?.querySelector("span:first-child");
+  const statusText = statusButton?.querySelector("span:last-child");
+  if (!statusButton || !statusIcon || !statusText) {
     return;
   }
   window.clearTimeout(notificationHideTimer);
-  pill.className = `pill ${isCapturingEnabled ? "active" : "inactive"} visible`;
-  pill.textContent = isCapturingEnabled ? "🟢 Auto-Capture Active" : "⚠️ Auto-Capture is Off. Click to turn ON";
+  statusButton.className = `pill-segment status-button ${isCapturingEnabled ? "status-active" : "status-inactive"}`;
+  statusIcon.textContent = isCapturingEnabled ? "🟢" : "⚠️";
+  statusText.textContent = isCapturingEnabled ? "Auto-Capture Active" : "Auto-Capture is Off";
   positionCaptureNotification();
   if (isCapturingEnabled) {
-    notificationHideTimer = window.setTimeout(removeCaptureNotification, 1500);
+    notificationHideTimer = window.setTimeout(removeCaptureNotification, 5000);
   }
+  bindPageScrollListener();
 }
 
 function handleComposerFocus(event: Event): void {
@@ -172,21 +286,30 @@ function handleComposerFocus(event: Event): void {
   if (!input) {
     return;
   }
-  renderCaptureNotification(input);
-  void safeSendMessage({ type: "capture/status" }).then((response) => {
+  void (async () => {
+    if (!(await syncAuthenticationState())) {
+      return;
+    }
     const activeElement = document.activeElement;
     const inputIsActive = input.isConnected && (
       activeElement === input || input.contains(activeElement)
     );
     if (!inputIsActive) {
-      removeCaptureNotification();
+      return;
+    }
+    renderCaptureNotification(input);
+    const requestGeneration = notificationGeneration;
+    const response = await safeSendMessage({ type: "capture/status" });
+    if (requestGeneration !== notificationGeneration || !isAuthenticated) {
       return;
     }
     if (response?.ok) {
-      syncCaptureStateFromStorage();
-      renderCaptureNotification(input);
+      await syncCaptureStateFromStorage();
+      if (requestGeneration === notificationGeneration) {
+        renderCaptureNotification(input);
+      }
     }
-  });
+  })();
 }
 
 function handleComposerBlur(event: FocusEvent): void {
@@ -329,6 +452,7 @@ async function getActiveThreadId(): Promise<string | null> {
 function scan(): void {
   // Stop processing entirely if the extension was reloaded
   if (contextInvalidated) return;
+  if (!captureStateLoaded || !isAuthenticated) return;
 
   const snapshot = adapter.getLatestSnapshot();
   if (!snapshot) {
@@ -355,7 +479,6 @@ function observePage(): void {
   window.addEventListener("blur", handleComposerBlur, { capture: true });
   document.addEventListener("mousedown", handleGlobalMouseDown, { capture: true });
   window.addEventListener("resize", positionCaptureNotification);
-  window.addEventListener("scroll", positionCaptureNotification, { capture: true });
   window.addEventListener("selectionchange", () => {
     const selection = adapter.getSelectionText();
     if (!selection) {
@@ -367,7 +490,7 @@ function observePage(): void {
     }
     lastSelectionKey = selectionKey;
   });
-  scan();
+  void Promise.all([syncAuthenticationState(), syncCaptureStateFromStorage()]).then(() => scan());
 }
 
 browser.runtime.onMessage.addListener(async (message: { type: string; text?: string }) => {
@@ -384,16 +507,22 @@ browser.runtime.onMessage.addListener(async (message: { type: string; text?: str
     return { ok: true };
   }
   if (message.type === "capture/status") {
-    return { ok: true, enabled: syncCaptureStateFromStorage() };
+    if (!(await syncAuthenticationState())) {
+      return { ok: true, enabled: false };
+    }
+    return { ok: true, enabled: await syncCaptureStateFromStorage() };
   }
   if (message.type === "capture/toggle") {
-    isCapturingEnabled = !readStoredCaptureState();
-    persistCaptureState();
+    if (!(await syncAuthenticationState())) {
+      return { ok: false, error: "Sign in to use Auto-Capture" };
+    }
+    isCapturingEnabled = !(await getCaptureEnabled());
+    await setCaptureEnabled(isCapturingEnabled);
     return { ok: true, enabled: isCapturingEnabled };
   }
   if (message.type === "capture/disable") {
     isCapturingEnabled = false;
-    persistCaptureState();
+    await setCaptureEnabled(false);
     return { ok: true, enabled: isCapturingEnabled };
   }
   return { ok: false, error: "Unsupported content-script message" };
