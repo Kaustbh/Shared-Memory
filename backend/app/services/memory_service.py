@@ -45,7 +45,6 @@ class MemoryService:
         return self.db.scalar(select(ThreadSummary).where(ThreadSummary.thread_id == thread_id))
 
     def update_thread_summary(self, thread: MemoryThread) -> ThreadSummary:
-        thread = self.db.scalar(select(MemoryThread).where(MemoryThread.id == thread.id).with_for_update()) or thread
         latest_summary = self.get_latest_summary(thread.id)
         turn_count = self.db.scalar(select(func.count()).select_from(ChatTurn).where(ChatTurn.thread_id == thread.id)) or 0
         recent_turns = self.db.scalars(
@@ -217,6 +216,7 @@ class MemoryService:
             "turn_count": turn_count,
         }
         summary_text = context["existing_project_context"]
+        self.db.commit()
         try:
             response = self.llm.generate(prompt, f"Context: {context}", temperature=0.2)
             if isinstance(response.json_data, dict):
@@ -240,6 +240,8 @@ class MemoryService:
         if not summary_text:
             summary_text = thread.description or thread.title
 
+        thread = self.db.scalar(select(MemoryThread).where(MemoryThread.id == thread.id).with_for_update()) or thread
+        latest_summary = self.get_latest_summary(thread.id)
         if latest_summary is None:
             summary = ThreadSummary(thread_id=thread.id, summary_text=summary_text, version=1)
             self.db.add(summary)
@@ -546,6 +548,7 @@ Do not return text outside the JSON array.
             },
             ensure_ascii=False,
         )
+        self.db.commit()
         payload = []
         try:
             response = self.llm.generate(system_prompt, user_prompt, temperature=0.2)
@@ -591,7 +594,6 @@ Do not return text outside the JSON array.
         return candidates
 
     def compare_and_store(self, thread_id: UUID, user_id: UUID, source_selection_id: UUID | None, candidates: list[MemoryCandidate]) -> list[AtomicMemory]:
-        self.db.scalar(select(MemoryThread).where(MemoryThread.id == thread_id).with_for_update())
         stored: list[AtomicMemory] = []
         
         # Phase 1: Algorithmic Routing
@@ -610,12 +612,15 @@ Do not return text outside the JSON array.
             )
             if exact_match is not None:
                 decisions[idx] = "duplicate"
+                self.db.commit()
                 continue
+            self.db.commit()
                 
             vector = self.embeddings.encode([candidate.normalized_text])[0]
             candidate_vectors[idx] = vector
             
             similar = self.find_similar_memories(user_id, thread_id, vector)
+            self.db.commit()
             if not similar:
                 decisions[idx] = "new_memory"
                 candidate_similar[idx] = []
@@ -633,6 +638,7 @@ Do not return text outside the JSON array.
 
         # Phase 2: Batch LLM Decision
         if batch_for_llm:
+            self.db.commit()
             batch_decisions = self.decide_candidates_batch(batch_for_llm)
             decisions.update(batch_decisions)
             
@@ -823,6 +829,7 @@ Do not return text outside the JSON array.
             .where(AtomicMemory.status == "active")
             .where(AtomicMemory.normalized_text == normalized_text)
         )
+        self.db.commit()
         if duplicate is not None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A memory with this content already exists")
 

@@ -3,6 +3,7 @@ from importlib.util import find_spec
 from typing import List
 from urllib.parse import quote
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -37,6 +38,11 @@ class Settings(BaseSettings):
     debug: bool = False
     api_prefix: str = "/api/v1"
     database_url: str
+    database_pool_size: int = Field(default=10, gt=0)
+    database_max_overflow: int = Field(default=5, ge=0)
+    database_pool_timeout_seconds: int = Field(default=30, gt=0)
+    database_pool_recycle_seconds: int = Field(default=1800, gt=0)
+    database_connect_timeout_seconds: int = Field(default=10, gt=0)
     supabase_jwt_secret: str
     supabase_url: str
     supabase_anon_key: str
