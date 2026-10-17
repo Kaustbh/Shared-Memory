@@ -8,13 +8,6 @@ export interface User {
   updated_at: string;
 }
 
-export interface TokenPair {
-  access_token: string;
-  refresh_token: string;
-  token_type: string;
-  user: User;
-}
-
 export interface Thread {
   id: string;
   user_id: string;
@@ -52,6 +45,11 @@ export interface ThreadSummary {
   updated_at: string;
 }
 
+export interface ThreadContext {
+  summary: ThreadSummary | null;
+  memories: Memory[];
+}
+
 export interface ApiSettings {
   apiBaseUrl: string;
 }
@@ -68,8 +66,6 @@ export interface BackgroundState {
   apiBaseUrl: string;
   authenticated: boolean;
   user: User | null;
-  accessToken: string | null;
-  refreshToken: string | null;
   threads: Thread[];
   activeThreadId: string | null;
   queue: StoredQueueItem[];

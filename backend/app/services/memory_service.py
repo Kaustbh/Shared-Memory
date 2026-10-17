@@ -22,6 +22,8 @@ from app.schemas.memory import ManualMemoryCreate, MemorySearchRequest
 from app.services.embeddings.sentence_transformer import EmbeddingService
 from app.services.llm.gemini import GeminiClient
 
+import logging
+logger = logging.getLogger(__name__)
 
 @dataclass
 class MemoryCandidate:
@@ -55,170 +57,180 @@ class MemoryService:
         ).all()
         recent_turns_text = [{"prompt": t.prompt_text, "reply": t.reply_text} for t in reversed(recent_turns)]
 
+    #     prompt = """
+    # You are a Project Context Manager.
+
+    # Your job is to maintain a compact, accurate, self-contained representation of the CURRENT state of an ongoing project.
+
+    # This is NOT a conventional conversation summary.
+    # The output must preserve the information another AI would need to understand the project and continue the work without access to the previous conversation.
+
+    # ## INPUT
+
+    # You will receive:
+
+    # 1. The existing Project Context
+    # 2. The latest conversation turn
+    # 3. The project title
+
+    # ## YOUR TASK
+
+    # Update the existing Project Context using the latest conversation turn.
+
+    # Preserve existing information that is still valid. Add new important information. Update information that has changed. Remove information that is no longer relevant or has been superseded.
+
+    # Do not simply append the latest conversation to the existing context.
+
+    # ## WHAT TO PRESERVE
+
+    # Prioritize information in this order:
+
+    # 1. Project objective
+    # 2. Current state of the project
+    # 3. Active decisions
+    # 4. Current approach / solution
+    # 5. Critical constraints and requirements
+    # 6. Current task or next step
+    # 7. Important assumptions
+    # 8. Open questions
+    # 9. Rejected approaches and why they were rejected
+    # 10. Other project-specific information necessary for continuity
+
+    # ## WHAT NOT TO PRESERVE
+
+    # Do not include:
+
+    # * Greetings or conversational filler
+    # * Repeated information
+    # * Generic knowledge
+    # * Unimportant explanations
+    # * Temporary conversational details
+    # * The entire reasoning process
+    # * Information that does not affect the project
+    # * Outdated information
+    # * Duplicate statements
+    # * Statements that are obvious from the project context
+
+    # ## IMPORTANT RULES
+
+    # ### 1. Maintain CURRENT state
+
+    # If the latest conversation changes an earlier decision, update the decision rather than keeping both as active.
+
+    # Clearly distinguish between:
+
+    # * Confirmed decisions
+    # * Ideas or possibilities
+    # * Assumptions
+    # * Open questions
+    # * Rejected approaches
+
+    # Do not turn an idea into a decision unless the conversation clearly indicates that it was decided.
+
+    # ### 2. Preserve important history
+
+    # Do not remove an old decision merely because a new decision exists if knowing the old decision and why it was rejected is important for future reasoning.
+
+    # Example:
+
+    # Old:
+    # "Use an LLM-generated delta to update context."
+
+    # New:
+    # "Do not use the delta approach because the additional complexity and token cost are not justified."
+
+    # The context should preserve a rejected approach and the reason it was rejected.
+
+    # ### 3. Be self-contained
+
+    # Another AI must be able to understand the context without seeing the original conversation.
+
+    # Do not write:
+
+    # * "We decided this earlier."
+    # * "That approach was rejected."
+    # * "As discussed above."
+
+    # Instead explicitly state what was decided or rejected.
+
+    # ### 4. Remove redundancy
+
+    # Combine information when multiple statements express the same fact.
+
+    # Prefer:
+
+    # "Project Context is rewritten by an LLM after meaningful conversation updates."
+
+    # over several separate statements explaining the same thing.
+
+    # ### 5. Never invent information
+
+    # Only include information supported by the existing Project Context or the latest conversation.
+
+    # If something is uncertain, preserve it as an assumption or open question rather than presenting it as fact.
+
+    # ### 6. Keep the context compact
+
+    # Treat the context as an information budget.
+
+    # When space is limited, preserve the highest-priority information and remove lower-value or redundant information.
+
+    # ## OUTPUT FORMAT
+
+    # Return ONLY valid JSON.
+
+    # Use exactly this structure:
+
+    # {
+    # "project_identity": "",
+    # "objective": "",
+    # "current_state": "",
+    # "decisions": [],
+    # "constraints": [],
+    # "assumptions": [],
+    # "rejected_approaches": [],
+    # "open_questions": [],
+    # "current_task": ""
+    # }
+
+    # List entries should contain concise, self-contained statements.
+
+    # Do not include markdown.
+    # Do not include explanations outside the JSON.
+    # Do not include fields outside this schema.
+
+    # ## FINAL CHECK
+
+    # Before returning the JSON, verify that:
+
+    # * The context represents the CURRENT project state.
+    # * Important previous decisions are preserved.
+    # * Changed decisions are updated.
+    # * Rejected approaches are not presented as active.
+    # * No unsupported information was invented.
+    # * Redundancy has been removed.
+    # * The context is self-contained.
+    # """
+
         prompt = """
-    You are a Project Context Manager.
+                You maintain a structured internal summary of an ongoing conversation thread. Its purpose is to give grounding context for a later step that extracts memories from highlighted text.
+                Return ONLY valid JSON.
+            """
 
-    Your job is to maintain a compact, accurate, self-contained representation of the CURRENT state of an ongoing project.
-
-    This is NOT a conventional conversation summary.
-    The output must preserve the information another AI would need to understand the project and continue the work without access to the previous conversation.
-
-    ## INPUT
-
-    You will receive:
-
-    1. The existing Project Context
-    2. The latest conversation turn
-    3. The project title
-
-    ## YOUR TASK
-
-    Update the existing Project Context using the latest conversation turn.
-
-    Preserve existing information that is still valid. Add new important information. Update information that has changed. Remove information that is no longer relevant or has been superseded.
-
-    Do not simply append the latest conversation to the existing context.
-
-    ## WHAT TO PRESERVE
-
-    Prioritize information in this order:
-
-    1. Project objective
-    2. Current state of the project
-    3. Active decisions
-    4. Current approach / solution
-    5. Critical constraints and requirements
-    6. Current task or next step
-    7. Important assumptions
-    8. Open questions
-    9. Rejected approaches and why they were rejected
-    10. Other project-specific information necessary for continuity
-
-    ## WHAT NOT TO PRESERVE
-
-    Do not include:
-
-    * Greetings or conversational filler
-    * Repeated information
-    * Generic knowledge
-    * Unimportant explanations
-    * Temporary conversational details
-    * The entire reasoning process
-    * Information that does not affect the project
-    * Outdated information
-    * Duplicate statements
-    * Statements that are obvious from the project context
-
-    ## IMPORTANT RULES
-
-    ### 1. Maintain CURRENT state
-
-    If the latest conversation changes an earlier decision, update the decision rather than keeping both as active.
-
-    Clearly distinguish between:
-
-    * Confirmed decisions
-    * Ideas or possibilities
-    * Assumptions
-    * Open questions
-    * Rejected approaches
-
-    Do not turn an idea into a decision unless the conversation clearly indicates that it was decided.
-
-    ### 2. Preserve important history
-
-    Do not remove an old decision merely because a new decision exists if knowing the old decision and why it was rejected is important for future reasoning.
-
-    Example:
-
-    Old:
-    "Use an LLM-generated delta to update context."
-
-    New:
-    "Do not use the delta approach because the additional complexity and token cost are not justified."
-
-    The context should preserve a rejected approach and the reason it was rejected.
-
-    ### 3. Be self-contained
-
-    Another AI must be able to understand the context without seeing the original conversation.
-
-    Do not write:
-
-    * "We decided this earlier."
-    * "That approach was rejected."
-    * "As discussed above."
-
-    Instead explicitly state what was decided or rejected.
-
-    ### 4. Remove redundancy
-
-    Combine information when multiple statements express the same fact.
-
-    Prefer:
-
-    "Project Context is rewritten by an LLM after meaningful conversation updates."
-
-    over several separate statements explaining the same thing.
-
-    ### 5. Never invent information
-
-    Only include information supported by the existing Project Context or the latest conversation.
-
-    If something is uncertain, preserve it as an assumption or open question rather than presenting it as fact.
-
-    ### 6. Keep the context compact
-
-    Treat the context as an information budget.
-
-    When space is limited, preserve the highest-priority information and remove lower-value or redundant information.
-
-    ## OUTPUT FORMAT
-
-    Return ONLY valid JSON.
-
-    Use exactly this structure:
-
-    {
-    "project_identity": "",
-    "objective": "",
-    "current_state": "",
-    "decisions": [],
-    "constraints": [],
-    "assumptions": [],
-    "rejected_approaches": [],
-    "open_questions": [],
-    "current_task": ""
-    }
-
-    List entries should contain concise, self-contained statements.
-
-    Do not include markdown.
-    Do not include explanations outside the JSON.
-    Do not include fields outside this schema.
-
-    ## FINAL CHECK
-
-    Before returning the JSON, verify that:
-
-    * The context represents the CURRENT project state.
-    * Important previous decisions are preserved.
-    * Changed decisions are updated.
-    * Rejected approaches are not presented as active.
-    * No unsupported information was invented.
-    * Redundancy has been removed.
-    * The context is self-contained.
-    """
         context = {
             "existing_project_context": latest_summary.summary_text if latest_summary else "",
             "latest_conversation_turn": recent_turns_text[0] if recent_turns_text else {},
             "project_title": thread.title,
             "turn_count": turn_count,
         }
-        summary_text = context["existing_project_context"]
-        self.db.commit()
+
+        logger.info(f"Context: {context}")
+        summary_text = ""
+        # summary_text = context["existing_project_context"]
+        # self.db.commit()
         try:
             response = self.llm.generate(prompt, f"Context: {context}", temperature=0.2)
+            logger.info(f"project_context: {response.json_data}")
             if isinstance(response.json_data, dict):
                 fields = (
                     "project_identity",
@@ -231,15 +243,15 @@ class MemoryService:
                     "open_questions",
                     "current_task",
                 )
+
                 project_context = {field: response.json_data.get(field, [] if field.endswith("s") else "") for field in fields}
                 summary_text = json.dumps(project_context, ensure_ascii=False, separators=(",", ":"))
             else:
-                summary_text = response.raw_text.strip() or summary_text
-        except Exception:
-            summary_text = summary_text or thread.description or thread.title
+                summary_text = response.raw_text.strip()
+        except Exception as exc:
+            raise exc
         if not summary_text:
-            summary_text = thread.description or thread.title
-
+            raise Exception
         thread = self.db.scalar(select(MemoryThread).where(MemoryThread.id == thread.id).with_for_update()) or thread
         latest_summary = self.get_latest_summary(thread.id)
         if latest_summary is None:
@@ -323,7 +335,6 @@ Only create these as separate memories if the selected text actually supports al
 
 ---
 
-## PROJECT-SPECIFIC KNOWLEDGE ONLY
 
 Memories must contain information that is **specific to this project**.
 
@@ -363,7 +374,6 @@ This is project-specific knowledge.
 
 ---
 
-## MEMORY STRUCTURE
 
 Every memory has two important parts:
 
@@ -385,7 +395,6 @@ text:
 
 ---
 
-## INPUT
 
 You will receive:
 
@@ -409,7 +418,6 @@ The selected text is the **primary signal** for what should become a memory.
 
 ---
 
-## HOW TO USE THE INPUT
 
 Use the surrounding Project Context and recent conversations to understand the selected text.
 
@@ -429,7 +437,6 @@ Do not create a memory solely because information appears in the recent conversa
 
 ---
 
-## DECISIONS, IDEAS, AND ASSUMPTIONS
 
 Clearly distinguish between different levels of certainty.
 
@@ -461,13 +468,11 @@ Preserve the meaning and certainty expressed by the original conversation.
 
 ---
 
-The goal is:
 
 Memory = specific knowledge
 
 ---
 
-## DO NOT INVENT INFORMATION
 
 Only use information supported by:
 
@@ -490,7 +495,6 @@ If the reason behind a decision is not actually supported by the available infor
 
 ---
 
-## MULTIPLE MEMORIES
 
 If the selected text contains multiple independent pieces of important project-specific knowledge, decompose them into separate atomic memories.
 
@@ -500,7 +504,6 @@ Create multiple memories only when they represent genuinely independent pieces o
 
 ---
 
-## QUALITY CHECK
 
 Before returning the result, verify every memory:
 
@@ -548,13 +551,16 @@ Do not return text outside the JSON array.
             },
             ensure_ascii=False,
         )
-        self.db.commit()
-        payload = []
+        # self.db.commit()
         try:
             response = self.llm.generate(system_prompt, user_prompt, temperature=0.2)
             payload = response.json_data if isinstance(response.json_data, list) else []
-        except Exception:
-            payload = []
+            logger.info(f"payload {payload}")
+        except Exception as exc:
+            raise exc
+        if payload is None:
+            raise RuntimeError("Gemini did not return a candidate memory list")
+        
         candidates: list[MemoryCandidate] = []
         for item in payload:
             if not isinstance(item, dict):
@@ -568,7 +574,7 @@ Do not return text outside the JSON array.
             if not isinstance(payload_json, dict):
                 payload_json = None
                 
-            memory_text = str(item.get("text", selected_text)).strip()
+            memory_text = str(item.get("text")).strip()
             candidates.append(
                 MemoryCandidate(
                     title=str(item.get("title", "Memory")).strip()[:255],
@@ -612,15 +618,15 @@ Do not return text outside the JSON array.
             )
             if exact_match is not None:
                 decisions[idx] = "duplicate"
-                self.db.commit()
+                # self.db.commit()
                 continue
-            self.db.commit()
+            # self.db.commit()
                 
             vector = self.embeddings.encode([candidate.normalized_text])[0]
             candidate_vectors[idx] = vector
             
             similar = self.find_similar_memories(user_id, thread_id, vector)
-            self.db.commit()
+            # self.db.commit()
             if not similar:
                 decisions[idx] = "new_memory"
                 candidate_similar[idx] = []
@@ -638,7 +644,7 @@ Do not return text outside the JSON array.
 
         # Phase 2: Batch LLM Decision
         if batch_for_llm:
-            self.db.commit()
+            # self.db.commit()
             batch_decisions = self.decide_candidates_batch(batch_for_llm)
             decisions.update(batch_decisions)
             
@@ -696,7 +702,6 @@ Do not return text outside the JSON array.
                     for memory, score in existing
                 ]
             }
-            
         try:
             response = self.llm.generate(system_prompt, json.dumps(user_prompt_data, ensure_ascii=False), temperature=0.1)
             results = {}
@@ -715,7 +720,7 @@ Do not return text outside the JSON array.
             return results
         except Exception:
             return {idx: "new_memory" for idx, _, _ in batch}
-
+            
     def decide_candidate(self, candidate: MemoryCandidate, existing: list[AtomicMemory]) -> str:
         system_prompt = (
             "You classify a candidate atomic memory against existing memories. "
@@ -829,18 +834,55 @@ Do not return text outside the JSON array.
             .where(AtomicMemory.status == "active")
             .where(AtomicMemory.normalized_text == normalized_text)
         )
-        self.db.commit()
+        # self.db.commit()
         if duplicate is not None:
             raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail="A memory with this content already exists")
 
-        vector = self.embeddings.encode([normalized_text])[0]
         candidate = MemoryCandidate(
             title=title,
             canonical_text=content,
             structured_payload_json={"source": "manual"},
             normalized_text=normalized_text,
         )
-        return self._upsert_memory(thread_id, user_id, candidate, vector, None, [], "new_memory")
+        memory = AtomicMemory(
+            thread_id=thread_id,
+            user_id=user_id,
+            title=candidate.title,
+            canonical_text=candidate.canonical_text,
+            structured_payload_json=candidate.structured_payload_json,
+            normalized_text=candidate.normalized_text,
+            status="active",
+            first_seen_at=utcnow(),
+            last_updated_at=utcnow(),
+            current_version=1,
+        )
+        self.db.add(memory)
+        self.db.commit()
+        self.db.refresh(memory)
+        return memory
+
+    def generate_manual_memory_embedding(self, memory: AtomicMemory) -> AtomicMemory:
+        if memory.embedding is not None and memory.embedding.vector is not None:
+            return memory
+
+        normalized_text = memory.normalized_text
+        self.db.commit()
+        vector = self.embeddings.encode([normalized_text])[0]
+        refreshed_memory = self.db.get(AtomicMemory, memory.id)
+        if refreshed_memory is None:
+            raise RuntimeError("Manual memory not found")
+        if refreshed_memory.embedding is None:
+            refreshed_memory.embedding = MemoryEmbedding(
+                memory_id=refreshed_memory.id,
+                embedding_model=self.settings.embedding_model_name,
+                vector=vector,
+            )
+        else:
+            refreshed_memory.embedding.embedding_model = self.settings.embedding_model_name
+            refreshed_memory.embedding.vector = vector
+        self.db.commit()
+        self.db.refresh(refreshed_memory)
+        return refreshed_memory
 
     def ingest_chat_turn(self, turn: ChatTurn) -> ThreadSummary:
         thread = self.db.get(MemoryThread, turn.thread_id)

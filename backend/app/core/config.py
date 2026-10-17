@@ -40,10 +40,11 @@ class Settings(BaseSettings):
     database_url: str
     database_pool_size: int = Field(default=10, gt=0)
     database_max_overflow: int = Field(default=5, ge=0)
-    database_pool_timeout_seconds: int = Field(default=30, gt=0)
+    database_pool_timeout_seconds: int = Field(default=60, gt=0)
     database_pool_recycle_seconds: int = Field(default=1800, gt=0)
-    database_connect_timeout_seconds: int = Field(default=10, gt=0)
+    database_connect_timeout_seconds: int = Field(default=60, gt=0)
     supabase_jwt_secret: str
+    supabase_jwt_audience: str
     supabase_url: str
     supabase_anon_key: str
     redis_url: str
@@ -55,7 +56,7 @@ class Settings(BaseSettings):
     embedding_model_name: str = "all-MiniLM-L6-v2"
     embedding_dimension: int = 384
     gemini_timeout_seconds: int = 60
-    default_cors_origins: str = ""
+    default_cors_origins: str
 
     @property
     def cors_origins(self) -> List[str]:

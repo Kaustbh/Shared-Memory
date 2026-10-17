@@ -3,7 +3,7 @@ import { browser } from "../shared/browser";
 import { sha256Hex } from "../shared/hash";
 import type { MessageRequest, MessageResponse } from "../shared/messages";
 import { getActiveThreadId } from "../shared/storage";
-import { buildState, completeEmailVerification, createManualMemory, createThread, enqueueEvent, flushQueue, getThreadMemories, getThreadSummary, listThreads, logout, saveApiSettings, searchMemories, selectThread, signInWithGoogle, signInWithPassword, signUp } from "./api";
+import { buildState, completeEmailVerification, createManualMemory, createThread, enqueueEvent, flushQueue, getThreadMemories, getThreadSummary, getThreadContext, listThreads, logout, saveApiSettings, searchMemories, selectThread, signInWithGoogle, signInWithPassword, signUp } from "./api";
 
 function normalizeApiOrigin(rawApiBaseUrl: string): string {
   const value = rawApiBaseUrl.trim();
@@ -188,7 +188,9 @@ browser.runtime.onMessage.addListener(async (message: MessageRequest): Promise<M
         return { ok: true, result: await flushQueue(), state: await buildState() };
       case "memories/search":
         return { ok: true, result: await searchMemories(message.query, message.threadId ?? null, message.memoryType ?? null) };
-      case "thread/summary":
+      case "thread/context":
+        return { ok: true, result: await getThreadContext(message.threadId) };
+        case "thread/summary":
         return { ok: true, result: await getThreadSummary(message.threadId) };
       case "thread/memories":
         return { ok: true, result: await getThreadMemories(message.threadId) };

@@ -34,5 +34,4 @@ celery_app.conf.update(
         "redis_backend_use_ssl": _ssl_conf,
     } if _ssl_conf else {}),
 )
-celery_app.autodiscover_tasks(["app.workers.tasks"])
-
+celery_app.autodiscover_tasks(['app.workers.tasks'])

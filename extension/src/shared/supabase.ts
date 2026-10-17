@@ -22,7 +22,7 @@ function readEnv(): Env {
   return { supabaseUrl, supabaseKey };
 }
 
-function mapSupabaseUser(user: SupabaseUser): User {
+export function mapSupabaseUser(user: SupabaseUser): User {
   return {
     id: user.id,
     email: user.email ?? null,
@@ -188,7 +188,7 @@ export async function completeSupabaseAuthCode(code: string): Promise<{ session:
 
     return {
       session: data.session,
-      user: await verifySessionTokenInternal(data.session),
+      user: mapSupabaseUser(data.user),
     };
   });
 }
@@ -217,7 +217,7 @@ export async function completeSupabaseAuthRedirect(redirectUrl: string): Promise
 
       return {
         session: data.session,
-        user: await verifySessionTokenInternal(data.session),
+        user: mapSupabaseUser(data.user), 
       };
     }
 

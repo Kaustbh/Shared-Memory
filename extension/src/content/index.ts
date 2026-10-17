@@ -12,7 +12,10 @@ let userJustSentPrompt = false;
 let isCapturingEnabled = false;
 let captureStateLoaded = false;
 let isAuthenticated = false;
+let authStateCheckedAt = 0;
+let authStateRequest: Promise<boolean> | null = null;
 let contextInvalidated = false;
+const AUTH_STATE_REFRESH_INTERVAL_MS = 30_000;
 
 const notificationHostId = "shared-memory-capture-notification";
 let notificationHost: HTMLDivElement | null = null;
@@ -30,16 +33,67 @@ async function syncCaptureStateFromStorage(): Promise<boolean> {
   return isCapturingEnabled;
 }
 
-async function syncAuthenticationState(): Promise<boolean> {
-  const response = await safeSendMessage({ type: "state/get" });
-  const state = response?.ok && response.state && typeof response.state === "object"
-    ? response.state as { authenticated?: boolean }
-    : null;
-  isAuthenticated = state?.authenticated === true;
+async function syncAuthenticationState(force = false): Promise<boolean> {
+  if (authStateRequest) {
+    return authStateRequest;
+  }
+  if (!force && Date.now() - authStateCheckedAt < AUTH_STATE_REFRESH_INTERVAL_MS) {
+    return isAuthenticated;
+  }
+
+  const request = (async () => {
+    const response = await safeSendMessage({ type: "state/get" });
+    if (response?.ok && response.state && typeof response.state === "object") {
+      const state = response.state as { authenticated?: boolean };
+      isAuthenticated = state.authenticated === true;
+      authStateCheckedAt = Date.now();
+      if (!isAuthenticated) {
+        removeCaptureNotification();
+      }
+    }
+    return isAuthenticated;
+  })();
+  authStateRequest = request;
+  try {
+    return await request;
+  } finally {
+    if (authStateRequest === request) {
+      authStateRequest = null;
+    }
+  }
+}
+
+function handleExtensionStorageChange(
+  changes: Record<string, browser.Storage.StorageChange>,
+  areaName: string,
+): void {
+  if (areaName !== "local") {
+    return;
+  }
+  const sessionKey = Object.keys(changes).find((key) => key.startsWith("sb-") && key.endsWith("-auth-token"));
+  if (!sessionKey) {
+    return;
+  }
+
+  const storedSession = changes[sessionKey].newValue;
+  let hasSession = false;
+  if (typeof storedSession === "string") {
+    try {
+      const parsed: unknown = JSON.parse(storedSession);
+      hasSession = Boolean(
+        parsed && typeof parsed === "object" &&
+        typeof (parsed as { access_token?: unknown }).access_token === "string",
+      );
+    } catch {
+      hasSession = false;
+    }
+  }
+
+  isAuthenticated = hasSession;
+  authStateCheckedAt = Date.now();
   if (!isAuthenticated) {
     removeCaptureNotification();
   }
-  return isAuthenticated;
 }
 
 function handlePageScroll(): void {
@@ -286,6 +340,10 @@ function handleComposerFocus(event: Event): void {
   if (!input) {
     return;
   }
+  const isInputFocused = document.activeElement === input || input.contains(document.activeElement);
+  if (!isInputFocused) {
+    return;
+  }
   void (async () => {
     if (!(await syncAuthenticationState())) {
       return;
@@ -298,17 +356,6 @@ function handleComposerFocus(event: Event): void {
       return;
     }
     renderCaptureNotification(input);
-    const requestGeneration = notificationGeneration;
-    const response = await safeSendMessage({ type: "capture/status" });
-    if (requestGeneration !== notificationGeneration || !isAuthenticated) {
-      return;
-    }
-    if (response?.ok) {
-      await syncCaptureStateFromStorage();
-      if (requestGeneration === notificationGeneration) {
-        renderCaptureNotification(input);
-      }
-    }
   })();
 }
 
@@ -475,10 +522,10 @@ function observePage(): void {
   observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
   window.addEventListener("focus", () => scan());
   window.addEventListener("focus", handleComposerFocus, { capture: true });
-  window.addEventListener("input", handleComposerFocus, { capture: true });
   window.addEventListener("blur", handleComposerBlur, { capture: true });
   document.addEventListener("mousedown", handleGlobalMouseDown, { capture: true });
   window.addEventListener("resize", positionCaptureNotification);
+  browser.storage.onChanged.addListener(handleExtensionStorageChange);
   window.addEventListener("selectionchange", () => {
     const selection = adapter.getSelectionText();
     if (!selection) {

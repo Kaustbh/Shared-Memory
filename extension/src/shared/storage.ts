@@ -29,6 +29,28 @@ export async function setSettings(settings: ApiSettings): Promise<void> {
   await browser.storage.local.set({ [KEYS.settings]: settings });
 }
 
+export async function getAppStateSnapshot(): Promise<{
+  settings: ApiSettings;
+  threads: Thread[];
+  activeThreadId: string | null;
+  queue: StoredQueueItem[];
+}> {
+  const result = await browser.storage.local.get([
+    KEYS.settings,
+    KEYS.threads,
+    KEYS.activeThreadId,
+    KEYS.queue,
+  ]);
+  const settings = result[KEYS.settings] as ApiSettings | undefined;
+
+  return {
+    settings: { apiBaseUrl: settings?.apiBaseUrl?.trim() || PRODUCTION_API_URL },
+    threads: (result[KEYS.threads] as Thread[] | undefined) ?? [],
+    activeThreadId: (result[KEYS.activeThreadId] as string | undefined) ?? null,
+    queue: (result[KEYS.queue] as StoredQueueItem[] | undefined) ?? [],
+  };
+}
+
 export async function getAuth(): Promise<StoredAuth | null> {
   const result = await browser.storage.local.get(KEYS.auth);
   return (result[KEYS.auth] as StoredAuth | undefined) ?? null;

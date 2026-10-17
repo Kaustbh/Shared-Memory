@@ -1,7 +1,7 @@
 import { type Session } from "@supabase/supabase-js";
 import { browser } from "../shared/browser";
-import type { BackgroundState, Memory, Thread, ThreadSummary, User } from "../shared/types";
-import { getActiveThreadId, getAuth, getQueue, getSettings, setActiveThreadId, setAuth, setQueue, setSettings, setThreads, getThreads } from "../shared/storage";
+import type { BackgroundState, Memory, Thread, ThreadContext, ThreadSummary, User } from "../shared/types";
+import { getActiveThreadId, getAppStateSnapshot, getCaptureEnabled, getQueue, getSettings, setActiveThreadId, setCaptureEnabled, setQueue, setSettings, setThreads, getThreads } from "../shared/storage";
 import {
   completeSupabaseAuthCode,
   completeSupabaseAuthRedirect,
@@ -9,12 +9,25 @@ import {
   getSupabaseAuthRedirectUrl,
   getSupabaseClient,
   getSupabaseEmailRedirectUrl,
-  getVerifiedSession,
-  mapSessionToStoredUser,
   verifySessionToken,
+  mapSupabaseUser,
 } from "../shared/supabase";
 
 const AUTH_DEBUG_LOGS = false;
+const inFlightReads = new Map<string, Promise<unknown>>();
+
+function coalesceRead<T>(key: string, operation: () => Promise<T>): Promise<T> {
+  const existing = inFlightReads.get(key);
+  if (existing) {
+    return existing as Promise<T>;
+  }
+
+  const request = operation().finally(() => {
+    inFlightReads.delete(key);
+  });
+  inFlightReads.set(key, request);
+  return request;
+}
 
 function authLog(step: string, details?: Record<string, unknown>): void {
   if (!AUTH_DEBUG_LOGS) {
@@ -52,44 +65,30 @@ function authErrorMessage(error: unknown, fallback = "Authentication failed"): s
   return fallback;
 }
 
-async function persistSessionState(session: Session | null, user?: User | null): Promise<void> {
-  if (!session) {
-    await setAuth(null);
-    return;
-  }
-
-  await setAuth({
-    accessToken: session.access_token,
-    refreshToken: session.refresh_token,
-    user: user ?? mapSessionToStoredUser(session),
-  });
-}
-
-async function clearSessionState(): Promise<void> {
-  const supabase = getSupabaseClient();
-  await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
-  await setAuth(null);
-}
-
 async function resolveSessionState(): Promise<{ session: Session | null; user: User | null }> {
   const session = await getCurrentSession();
   if (!session) {
-    await persistSessionState(null);
     return { session: null, user: null };
   }
 
-  await persistSessionState(session);
-  return { session, user: mapSessionToStoredUser(session) };
+  return {
+    session,
+    user: {
+      id: session.user.id,
+      email: session.user.email ?? null,
+      plan: "free",
+      created_at: session.user.created_at ?? "",
+      updated_at: session.user.updated_at ?? "",
+    },
+  };
 }
 
-async function persistVerifiedSession(session: Session | null): Promise<{ session: Session | null; user: User | null }> {
+async function verifyNewSession(session: Session | null): Promise<{ session: Session | null; user: User | null }> {
   if (!session) {
-    await persistSessionState(null);
     return { session: null, user: null };
   }
 
   const user = await verifySessionToken(session);
-  await persistSessionState(session, user);
   return { session, user };
 }
 
@@ -115,20 +114,19 @@ export async function signUp(email: string, password: string): Promise<{ session
     throw new Error(response.error.message);
   }
 
-  const userIdentities = response.data.user?.identities;
-  if (userIdentities && userIdentities.length === 0) {
-    authLog("signUp:duplicate-email-detected");
-    throw new Error("This email is already registered via another provider (like Google). Please log in instead.");
-  }
+  // const userIdentities = response.data.user?.identities;
+  // if (userIdentities && userIdentities.length === 0) {
+  //   authLog("signUp:duplicate-email-detected");
+  //   throw new Error("This email is already registered via another provider (like Google). Please log in instead.");
+  // }
 
   const session = response.data.session ?? null;
   if (!session) {
     authLog("signUp:pending-verification");
-    await persistSessionState(null);
     return { session: null, user: null };
   }
 
-  const verified = await persistVerifiedSession(session);
+  const verified = await verifyNewSession(session);
   authLog("signUp:verified", { userId: verified.user?.id });
   return {
     session: verified.session,
@@ -148,18 +146,39 @@ export async function signInWithPassword(email: string, password: string): Promi
     throw new Error(response.error.message);
   }
 
-  const session = response.data.session ?? null;
-  if (!session) {
-    authLog("password-login:no-session");
-    await persistSessionState(null);
-    return { session: null, user: null };
+  // const session = response.data.session ?? null;
+  // if (!session) {
+  //   authLog("password-login:no-session");
+  //   return { session: null, user: null };
+  // }
+
+  // const verified = await verifyNewSession(session);
+  // authLog("password-login:verified", { userId: verified.user?.id });
+  // return {
+  //   session: verified.session,
+  //   user: verified.user,
+  // };
+
+  const session = response.data.session;
+  const rawUser = response.data.user;
+
+  // With email verification active, if a user tries to log in without confirming their email, 
+  // Supabase throws a 400 error above instead of reaching here. 
+  // Therefore, if we get here, the session and user are guaranteed to exist.
+  if (!session || !rawUser) {
+    authLog("password-login:unexpected-empty-payload");
+    throw new Error("Login failed to establish a valid secure session.");
   }
 
-  const verified = await persistVerifiedSession(session);
-  authLog("password-login:verified", { userId: verified.user?.id });
+  // ⚡ OPTIMIZATION: Instead of making a redundant network request via verifyNewSession,
+  // map the user structure immediately from the authenticated response payload.
+  const user = mapSupabaseUser(rawUser);
+
+  authLog("password-login:success", { userId: user.id });
+  
   return {
-    session: verified.session,
-    user: verified.user,
+    session,
+    user,
   };
 }
 
@@ -169,7 +188,6 @@ export async function completeEmailVerification(code: string): Promise<{ session
     return { session: null, user: null };
   }
 
-  await persistSessionState(completed.session, completed.user);
   return {
     session: completed.session,
     user: completed.user,
@@ -227,7 +245,6 @@ export async function signInWithGoogle(): Promise<{ session: Session | null; use
     hasRefreshToken: Boolean(completed.session.refresh_token),
     expiresAt: completed.session.expires_at,
   });
-  await persistSessionState(completed.session, completed.user);
   return {
     session: completed.session,
     user: completed.user,
@@ -236,11 +253,11 @@ export async function signInWithGoogle(): Promise<{ session: Session | null; use
 
 export async function logout(): Promise<void> {
   const supabase = getSupabaseClient();
-  await supabase.auth.signOut({ scope: "local" }).catch(() => undefined);
-  await setAuth(null);
-  await setThreads([]);
-  await setActiveThreadId(null);
-  await setQueue([]);
+  const { error } = await supabase.auth.signOut({ scope: "local" });
+  await Promise.all([setThreads([]), setActiveThreadId(null), setQueue([])]);
+  if (error) {
+    throw new Error("Signed out locally, but the server could not revoke the session. Reconnect and sign out again.");
+  }
 }
 
 async function authorizedFetch<T>(path: string, init: RequestInit = {}): Promise<T> {
@@ -250,16 +267,11 @@ async function authorizedFetch<T>(path: string, init: RequestInit = {}): Promise
     throw new Error("API base URL is not configured");
   }
 
-  const verified = await getVerifiedSession();
-  const session = verified?.session ?? null;
+  const session = await getCurrentSession();
   const accessToken = session?.access_token ?? null;
   if (!accessToken) {
     authLog("request:missing-session", { path });
     throw new Error("Authentication expired");
-  }
-
-  if (verified?.session) {
-    await persistSessionState(verified.session, verified.user);
   }
 
   const headers = new Headers(init.headers ?? {});
@@ -272,8 +284,7 @@ async function authorizedFetch<T>(path: string, init: RequestInit = {}): Promise
 
   if (response.status === 401) {
     authLog("request:401", { path });
-    await clearSessionState();
-    throw new Error("Authentication expired");
+    throw new Error("The backend rejected this session. Please retry or sign in again.");
   }
 
   if (!response.ok) {
@@ -287,10 +298,11 @@ async function authorizedFetch<T>(path: string, init: RequestInit = {}): Promise
 
 
 export async function listThreads(): Promise<Thread[]> {
-  const threads = await authorizedFetch<Thread[]>("/api/v1/threads");
-  
-  await setThreads(threads);
-  return threads;
+  return coalesceRead("threads:list", async () => {
+    const threads = await authorizedFetch<Thread[]>("/api/v1/threads");
+    await setThreads(threads);
+    return threads;
+  });
 }
 
 export async function createThread(title: string, description: string | undefined, color: string): Promise<Thread> {
@@ -316,11 +328,21 @@ export async function searchMemories(query: string, threadId?: string | null, me
 }
 
 export async function getThreadSummary(threadId: string): Promise<ThreadSummary> {
-  return authorizedFetch<ThreadSummary>(`/api/v1/memories/threads/${threadId}/summary`);
+  return coalesceRead(`thread:${threadId}:summary`, () =>
+    authorizedFetch<ThreadSummary>(`/api/v1/memories/threads/${threadId}/summary`)
+  );
 }
 
 export async function getThreadMemories(threadId: string): Promise<Memory[]> {
-  return authorizedFetch<Memory[]>(`/api/v1/memories/threads/${threadId}`);
+  return coalesceRead(`thread:${threadId}:memories`, () =>
+    authorizedFetch<Memory[]>(`/api/v1/memories/threads/${threadId}`)
+  );
+}
+
+export async function getThreadContext(threadId: string): Promise<ThreadContext> {
+  return coalesceRead(`thread:${threadId}:context`, () =>
+    authorizedFetch<ThreadContext>(`/api/v1/memories/threads/${threadId}/context`)
+  );
 }
 
 export async function createManualMemory(threadId: string, title: string, content: string): Promise<Memory> {
@@ -341,6 +363,21 @@ export async function enqueueEvent(kind: "turn" | "selection", payload: unknown)
   });
   await setQueue(queue);
   return queue.length;
+}
+
+export async function getCaptureState(): Promise<boolean> {
+  return getCaptureEnabled();
+}
+
+export async function toggleCaptureState(): Promise<boolean> {
+  const enabled = !(await getCaptureEnabled());
+  await setCaptureEnabled(enabled);
+  return enabled;
+}
+
+export async function setCaptureState(enabled: boolean): Promise<boolean> {
+  await setCaptureEnabled(enabled);
+  return enabled;
 }
 
 export async function flushQueue(): Promise<{ processed: number; failed: number }> {
@@ -368,31 +405,19 @@ export async function flushQueue(): Promise<{ processed: number; failed: number 
 }
 
 export async function buildState(): Promise<BackgroundState> {
-  const [settings, auth, threads, activeThreadId, queue] = await Promise.all([
-    getSettings(),
-    getAuth(),
-    getThreads(),
-    getActiveThreadId(),
-    getQueue(),
-  ]);
+  const { settings, threads, activeThreadId, queue } = await getAppStateSnapshot();
 
   const { session, user } = await resolveSessionState().catch(() => ({ session: null, user: null }));
-  const currentUser = session ? user ?? auth?.user ?? null : auth?.user ?? null;
-  const accessToken = session?.access_token ?? auth?.accessToken ?? null;
-  const refreshToken = session?.refresh_token ?? auth?.refreshToken ?? null;
 
   authLog("state:build", {
-    authenticated: Boolean(accessToken),
-    userId: currentUser?.id ?? null,
-    hasRefreshToken: Boolean(refreshToken),
+    authenticated: Boolean(session),
+    userId: user?.id ?? null,
   });
 
   return {
     apiBaseUrl: settings.apiBaseUrl,
-    authenticated: Boolean(accessToken),
-    user: currentUser,
-    accessToken,
-    refreshToken,
+    authenticated: Boolean(session),
+    user,
     threads,
     activeThreadId,
     queue,

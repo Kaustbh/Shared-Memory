@@ -11,7 +11,7 @@ create or replace function public.handle_new_auth_user()
 returns trigger
 language plpgsql
 security definer
-set search_path = public
+set search_path = pg_catalog, public
 as $$
 begin
   insert into public.users (id, email, plan, created_at, updated_at)
@@ -106,10 +106,40 @@ drop policy if exists chat_turns_select_own on public.chat_turns;
 drop policy if exists chat_turns_insert_own on public.chat_turns;
 drop policy if exists chat_turns_update_own on public.chat_turns;
 drop policy if exists chat_turns_delete_own on public.chat_turns;
-create policy chat_turns_select_own on public.chat_turns for select using (user_id = auth.uid());
-create policy chat_turns_insert_own on public.chat_turns for insert with check (user_id = auth.uid());
-create policy chat_turns_update_own on public.chat_turns for update using (user_id = auth.uid()) with check (user_id = auth.uid());
-create policy chat_turns_delete_own on public.chat_turns for delete using (user_id = auth.uid());
+create policy chat_turns_select_own on public.chat_turns for select to authenticated using (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.memory_threads mt
+    where mt.id = thread_id and mt.user_id = (select auth.uid())
+  )
+);
+create policy chat_turns_insert_own on public.chat_turns for insert to authenticated with check (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.memory_threads mt
+    where mt.id = thread_id and mt.user_id = (select auth.uid())
+  )
+);
+create policy chat_turns_update_own on public.chat_turns for update to authenticated using (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.memory_threads mt
+    where mt.id = thread_id and mt.user_id = (select auth.uid())
+  )
+) with check (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.memory_threads mt
+    where mt.id = thread_id and mt.user_id = (select auth.uid())
+  )
+);
+create policy chat_turns_delete_own on public.chat_turns for delete to authenticated using (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.memory_threads mt
+    where mt.id = thread_id and mt.user_id = (select auth.uid())
+  )
+);
 
 alter table public.thread_summaries enable row level security;
 drop policy if exists thread_summaries_select_own on public.thread_summaries;
@@ -165,20 +195,80 @@ drop policy if exists manual_selections_select_own on public.manual_selections;
 drop policy if exists manual_selections_insert_own on public.manual_selections;
 drop policy if exists manual_selections_update_own on public.manual_selections;
 drop policy if exists manual_selections_delete_own on public.manual_selections;
-create policy manual_selections_select_own on public.manual_selections for select using (user_id = auth.uid());
-create policy manual_selections_insert_own on public.manual_selections for insert with check (user_id = auth.uid());
-create policy manual_selections_update_own on public.manual_selections for update using (user_id = auth.uid()) with check (user_id = auth.uid());
-create policy manual_selections_delete_own on public.manual_selections for delete using (user_id = auth.uid());
+create policy manual_selections_select_own on public.manual_selections for select to authenticated using (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.memory_threads mt
+    where mt.id = thread_id and mt.user_id = (select auth.uid())
+  )
+);
+create policy manual_selections_insert_own on public.manual_selections for insert to authenticated with check (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.memory_threads mt
+    where mt.id = thread_id and mt.user_id = (select auth.uid())
+  )
+);
+create policy manual_selections_update_own on public.manual_selections for update to authenticated using (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.memory_threads mt
+    where mt.id = thread_id and mt.user_id = (select auth.uid())
+  )
+) with check (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.memory_threads mt
+    where mt.id = thread_id and mt.user_id = (select auth.uid())
+  )
+);
+create policy manual_selections_delete_own on public.manual_selections for delete to authenticated using (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.memory_threads mt
+    where mt.id = thread_id and mt.user_id = (select auth.uid())
+  )
+);
 
 alter table public.atomic_memories enable row level security;
 drop policy if exists atomic_memories_select_own on public.atomic_memories;
 drop policy if exists atomic_memories_insert_own on public.atomic_memories;
 drop policy if exists atomic_memories_update_own on public.atomic_memories;
 drop policy if exists atomic_memories_delete_own on public.atomic_memories;
-create policy atomic_memories_select_own on public.atomic_memories for select using (user_id = auth.uid());
-create policy atomic_memories_insert_own on public.atomic_memories for insert with check (user_id = auth.uid());
-create policy atomic_memories_update_own on public.atomic_memories for update using (user_id = auth.uid()) with check (user_id = auth.uid());
-create policy atomic_memories_delete_own on public.atomic_memories for delete using (user_id = auth.uid());
+create policy atomic_memories_select_own on public.atomic_memories for select to authenticated using (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.memory_threads mt
+    where mt.id = thread_id and mt.user_id = (select auth.uid())
+  )
+);
+create policy atomic_memories_insert_own on public.atomic_memories for insert to authenticated with check (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.memory_threads mt
+    where mt.id = thread_id and mt.user_id = (select auth.uid())
+  )
+);
+create policy atomic_memories_update_own on public.atomic_memories for update to authenticated using (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.memory_threads mt
+    where mt.id = thread_id and mt.user_id = (select auth.uid())
+  )
+) with check (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.memory_threads mt
+    where mt.id = thread_id and mt.user_id = (select auth.uid())
+  )
+);
+create policy atomic_memories_delete_own on public.atomic_memories for delete to authenticated using (
+  user_id = (select auth.uid())
+  and exists (
+    select 1 from public.memory_threads mt
+    where mt.id = thread_id and mt.user_id = (select auth.uid())
+  )
+);
 
 alter table public.memory_evidence enable row level security;
 drop policy if exists memory_evidence_select_own on public.memory_evidence;
@@ -471,5 +561,23 @@ create policy audit_logs_select_own on public.audit_logs for select using (user_
 create policy audit_logs_insert_own on public.audit_logs for insert with check (user_id = auth.uid());
 create policy audit_logs_update_own on public.audit_logs for update using (user_id = auth.uid()) with check (user_id = auth.uid());
 create policy audit_logs_delete_own on public.audit_logs for delete using (user_id = auth.uid());
+
+-- The extension accesses application data only through FastAPI. Prevent the
+-- publishable key from becoming an alternate write path through the Data API.
+revoke all privileges on table
+  public.users,
+  public.memory_threads,
+  public.thread_source_links,
+  public.chat_turns,
+  public.thread_summaries,
+  public.manual_selections,
+  public.atomic_memories,
+  public.memory_evidence,
+  public.memory_embeddings,
+  public.processing_jobs,
+  public.audit_logs
+from anon, authenticated;
+
+revoke execute on function public.handle_new_auth_user() from public;
 
 commit;

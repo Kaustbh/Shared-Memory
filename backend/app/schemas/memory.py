@@ -27,9 +27,14 @@ class MemoryRead(Timestamped):
     current_version: int
 
 
+class ThreadContextRead(BaseModel):
+    summary: ThreadSummaryRead | None
+    memories: list[MemoryRead]
+
+
 class ManualMemoryCreate(BaseModel):
     title: str = Field(min_length=1, max_length=50)
-    content: str = Field(min_length=1, max_length=1000)
+    content: str = Field(min_length=1, max_length=5000)
 
 
 class MemorySearchRequest(BaseModel):

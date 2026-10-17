@@ -5,7 +5,7 @@ import { browser } from "../shared/browser";
 import { sha256Hex } from "../shared/hash";
 import "../styles/app.css";
 import { useAppStore } from "../store/useAppStore";
-import type { Memory, Thread, ThreadSummary } from "../shared/types";
+import type { Memory, Thread, ThreadContext } from "../shared/types";
 import { completeSupabaseAuthRedirect } from "../shared/supabase";
 import { AuthPage } from "./pages/AuthPage";
 import { WelcomePage } from "./pages/WelcomePage";
@@ -118,33 +118,27 @@ function App() {
       useAppStore.setState({ summary: null, memories: [] });
       return;
     }
-    
-    // Clear previous thread's data immediately to prevent ghosting
+
+    let cancelled = false;
     useAppStore.setState({ summary: null, memories: [] });
     setSelectedMemoryIds(new Set());
 
-    void browser.runtime.sendMessage({ type: "thread/summary", threadId: activeThreadId }).then((response) => {
-      if (response?.ok && response.result) {
-        useAppStore.setState({ summary: response.result as ThreadSummary });
-      } else {
-        useAppStore.setState({ summary: null });
+    void browser.runtime.sendMessage({ type: "thread/context", threadId: activeThreadId }).then((response) => {
+      if (cancelled || !response?.ok || !response.result) {
+        return;
       }
+      const context = response.result as ThreadContext;
+      useAppStore.setState({ summary: context.summary, memories: context.memories });
+      setSelectedMemoryIds(new Set(context.memories.map((memory) => memory.id)));
     }).catch(() => {
-      useAppStore.setState({ summary: null });
-    });
-    
-    void browser.runtime.sendMessage({ type: "thread/memories", threadId: activeThreadId }).then((response) => {
-      if (response?.ok && response.result) {
-        const loaded = response.result as Memory[];
-        useAppStore.setState({ memories: loaded });
-        // Default: all memories selected
-        setSelectedMemoryIds(new Set(loaded.map((m) => m.id)));
-      } else {
-        useAppStore.setState({ memories: [] });
+      if (!cancelled) {
+        useAppStore.setState({ summary: null, memories: [] });
       }
-    }).catch(() => {
-      useAppStore.setState({ memories: [] });
     });
+
+    return () => {
+      cancelled = true;
+    };
   }, [activeThreadId]);
 
 

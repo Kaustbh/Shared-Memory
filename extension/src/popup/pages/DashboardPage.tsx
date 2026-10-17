@@ -83,6 +83,57 @@ function CustomCheckbox({ checked, onChange }: { checked: boolean; onChange: () 
   );
 }
 
+interface SummarySection {
+  key: string;
+  label: string;
+  values: string[];
+}
+
+const SUMMARY_FIELD_LABELS: Record<string, string> = {
+  project_identity: "Project",
+  objective: "Objective",
+  current_state: "Current State",
+  decisions: "Decisions",
+  constraints: "Constraints",
+  assumptions: "Assumptions",
+  rejected_approaches: "Rejected Approaches",
+  open_questions: "Open Questions",
+  current_task: "Current Task",
+};
+
+function formatSummarySections(summaryText: string): SummarySection[] {
+  try {
+    const parsed: unknown = JSON.parse(summaryText);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return [{ key: "summary", label: "Summary", values: [summaryText] }];
+    }
+
+    return Object.entries(parsed as Record<string, unknown>)
+      .map(([key, value]) => {
+        const values = (Array.isArray(value) ? value : [value])
+          .filter((entry) => typeof entry === "string" && entry.trim())
+          .map((entry) => (entry as string).trim());
+        return {
+          key,
+          label: SUMMARY_FIELD_LABELS[key] ?? key.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase()),
+          values,
+        };
+      })
+      .filter((section) => section.values.length > 0);
+  } catch {
+    return [{ key: "summary", label: "Summary", values: [summaryText] }];
+  }
+}
+
+function formatSummaryForInsertion(title: string, sections: SummarySection[]): string {
+  const body = sections
+    .map((section) => `### ${section.label}\n${section.values.length > 1
+      ? section.values.map((value) => `- ${value}`).join("\n")
+      : section.values[0]}`)
+    .join("\n\n");
+  return `[Thread Summary - ${title}]\n\n${body}\n\n---\nWith this context in mind, please help me with:`;
+}
+
 export function DashboardPage({
   user,
   threads,
@@ -121,6 +172,8 @@ export function DashboardPage({
   
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [expandedMemories, setExpandedMemories] = useState<Set<string>>(new Set());
+  const summarySections = summary?.summary_text ? formatSummarySections(summary.summary_text) : [];
+  const visibleSummarySections = summaryExpanded ? summarySections : summarySections.slice(0, 3);
 
   function getRelativeTime(dateString: string): string {
     const timeMs = new Date(dateString).getTime();
@@ -468,9 +521,9 @@ export function DashboardPage({
                   <span className="w-1.5 h-1.5 rounded-full pulse-dot" style={{ background: "#00ffcc" }} />
                   <span className="text-[9px] uppercase tracking-widest" style={{ color: "#5a5068", fontFamily: "Space Grotesk, sans-serif" }}>Live</span>
                 </div>
-                {summary?.summary_text && (
+                {summarySections.length > 0 && (
                   <button
-                    onClick={() => onInsert(`[Thread Summary — ${activeThread.title}]\n\n${summary.summary_text}\n\n---\nWith this context in mind, please help me with:`)}
+                    onClick={() => onInsert(formatSummaryForInsertion(activeThread.title, summarySections))}
                     className="flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold transition-all active:scale-90 hover:brightness-110"
                     style={{
                       background: "rgba(255,45,120,0.12)",
@@ -485,36 +538,36 @@ export function DashboardPage({
                 )}
               </div>
             </div>
-            {summary?.summary_text ? (
-              <div
-                className="cursor-pointer group"
-                onClick={() => setSummaryExpanded(!summaryExpanded)}
-              >
-                <p
-                  className={`text-xs leading-relaxed transition-all ${summaryExpanded ? "" : "line-clamp-3"}`}
-                  style={{ color: "#a098b0", fontFamily: "Inter, sans-serif" }}
-                >
-                  {summary.summary_text}
-                </p>
-                {summary.summary_text.length > 150 && (
-                  <div className="mt-1 flex justify-center">
-                    <span className="material-symbols-outlined text-[16px] text-gray-500 group-hover:text-primary transition-colors">
-                      {summaryExpanded ? "expand_less" : "expand_more"}
-                    </span>
-                  </div>
-                )}
-                {summary.key_topics && summary.key_topics.length > 0 && (
-                  <div className="flex flex-wrap gap-1.5 pt-1">
-                    {summary.key_topics.map((topic) => (
-                      <span
-                        key={topic}
-                        className="px-1.5 py-0.5 text-[9px] font-bold tracking-wider uppercase"
-                        style={{ background: "#28283e", border: "1px solid #302840", borderRadius: "0.25rem", color: "#a098b0", fontFamily: "Space Grotesk, sans-serif" }}
-                      >
-                        {topic}
-                      </span>
-                    ))}
-                  </div>
+            {summarySections.length > 0 ? (
+              <div>
+                <div className="space-y-2.5">
+                  {visibleSummarySections.map((section) => (
+                    <section key={section.key}>
+                      <h3 className="mb-0.5 text-[9px] font-bold uppercase tracking-wider" style={{ color: "#7ee7c5", fontFamily: "Space Grotesk, sans-serif" }}>
+                        {section.label}
+                      </h3>
+                      {section.values.length === 1 ? (
+                        <p className="whitespace-pre-wrap text-xs leading-relaxed" style={{ color: "#c4bdcf", fontFamily: "Inter, sans-serif" }}>
+                          {section.values[0]}
+                        </p>
+                      ) : (
+                        <ul className="list-disc space-y-0.5 pl-4 text-xs leading-relaxed" style={{ color: "#c4bdcf", fontFamily: "Inter, sans-serif" }}>
+                          {section.values.map((value, index) => <li key={`${section.key}-${index}`}>{value}</li>)}
+                        </ul>
+                      )}
+                    </section>
+                  ))}
+                </div>
+                {summarySections.length > 3 && (
+                  <button
+                    type="button"
+                    onClick={() => setSummaryExpanded(!summaryExpanded)}
+                    className="mt-2 flex w-full items-center justify-center gap-1 text-[10px] transition-colors hover:text-white"
+                    style={{ color: "#7b728a", fontFamily: "Space Grotesk, sans-serif" }}
+                  >
+                    {summaryExpanded ? "Show less" : `Show all ${summarySections.length} sections`}
+                    <span className="material-symbols-outlined text-[14px]">{summaryExpanded ? "expand_less" : "expand_more"}</span>
+                  </button>
                 )}
               </div>
             ) : (

@@ -37,6 +37,9 @@ node_modules/
 jspm_packages/
 .agents
 skills-lock.json
+.claude
+dist/
+dist.zip
 
 # Build outputs (Vite, Webpack, CRA, etc.)
 extension/dist/
