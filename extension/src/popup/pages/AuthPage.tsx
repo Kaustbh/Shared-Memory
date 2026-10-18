@@ -1,7 +1,6 @@
 import React, { useState } from "react";
 import { browser } from "../../shared/browser";
 import { useAppStore } from "../../store/useAppStore";
-import type { Thread, User } from "../../shared/types";
 
 async function sendMessage<T>(message: unknown): Promise<T> {
   const response = await browser.runtime.sendMessage(message);
@@ -30,23 +29,9 @@ export function AuthPage() {
         mode === "login"
           ? { type: "auth/login", email, password }
           : { type: "auth/register", email, password };
-      const response = await sendMessage<{ ok: true; state?: { authenticated?: boolean }; text?: string }>(message);
-      if (response.ok) {
-        if (response.result && typeof response.result === "object") {
-          const result = response.result as { user?: unknown; session?: unknown };
-          if (result.user) {
-            useAppStore.setState({ authenticated: true, user: result.user as User });
-          }
-        }
-        setLocalSuccess(response.text ?? (mode === "login" ? "Logged in." : "Account created."));
-        await refreshState();
-        if (response.state?.authenticated) {
-          const listResponse = await browser.runtime.sendMessage({ type: "threads/list" });
-          if (listResponse?.ok && listResponse.threads) {
-            useAppStore.setState({ threads: listResponse.threads as Thread[] });
-          }
-        }
-      }
+      const response = await sendMessage<{ text?: string }>(message);
+      setLocalSuccess(response.text ?? (mode === "login" ? "Logged in." : "Account created."));
+      await refreshState();
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : "Auth failed");
       useAppStore.setState({ loading: false });
@@ -58,23 +43,9 @@ export function AuthPage() {
     setLocalSuccess(null);
     useAppStore.setState({ loading: true });
     try {
-      const response = await sendMessage<{ ok: true; state?: { authenticated?: boolean }; text?: string }>({ type: "auth/google" });
-      if (response.ok) {
-        if (response.result && typeof response.result === "object") {
-          const result = response.result as { user?: unknown; session?: unknown };
-          if (result.user) {
-            useAppStore.setState({ authenticated: true, user: result.user as User });
-          }
-        }
-        setLocalSuccess(response.text ?? "Logged in with Google.");
-        await refreshState();
-        if (response.state?.authenticated) {
-          const listResponse = await browser.runtime.sendMessage({ type: "threads/list" });
-          if (listResponse?.ok && listResponse.threads) {
-            useAppStore.setState({ threads: listResponse.threads as Thread[] });
-          }
-        }
-      }
+      const response = await sendMessage<{ text?: string }>({ type: "auth/google" });
+      setLocalSuccess(response.text ?? "Logged in with Google.");
+      await refreshState();
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : "Google sign-in failed");
       useAppStore.setState({ loading: false });

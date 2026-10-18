@@ -43,6 +43,9 @@ function App() {
   const [selectedMemoryIds, setSelectedMemoryIds] = useState<Set<string>>(new Set());
   const [isCapturingEnabled, setIsCapturingEnabled] = useState(false);
   const [authCallbackHandled, setAuthCallbackHandled] = useState(false);
+  const [threadLoadState, setThreadLoadState] = useState<"idle" | "loading" | "loaded" | "error">("idle");
+  const [threadLoadError, setThreadLoadError] = useState<string | null>(null);
+  const [threadReloadKey, setThreadReloadKey] = useState(0);
   const activeThread = useMemo(() => threads.find((thread) => thread.id === activeThreadId) ?? null, [threads, activeThreadId]);
 
   useEffect(() => {
@@ -104,14 +107,34 @@ function App() {
 
   useEffect(() => {
     if (!authenticated || !apiBaseUrl) {
+      setThreadLoadState("idle");
       return;
     }
+
+    let cancelled = false;
+    setThreadLoadState("loading");
+    setThreadLoadError(null);
     void browser.runtime.sendMessage({ type: "threads/list" }).then((response) => {
-      if (response?.ok && response.threads) {
-        useAppStore.setState({ threads: response.threads as Thread[] });
+      if (cancelled) {
+        return;
       }
+      if (!response?.ok || !Array.isArray(response.threads)) {
+        throw new Error(response?.error ?? "Unable to load threads");
+      }
+      useAppStore.setState({ threads: response.threads as Thread[] });
+      setThreadLoadState("loaded");
+    }).catch((requestError) => {
+      if (cancelled) {
+        return;
+      }
+      setThreadLoadError(requestError instanceof Error ? requestError.message : "Unable to load threads");
+      setThreadLoadState("error");
     });
-  }, [apiBaseUrl, authenticated]);
+
+    return () => {
+      cancelled = true;
+    };
+  }, [apiBaseUrl, authenticated, threadReloadKey]);
 
   useEffect(() => {
     if (!activeThreadId) {
@@ -212,10 +235,10 @@ function App() {
       setIsCapturingEnabled(false);
 
       const response = await browser.runtime.sendMessage({ type: "threads/select", threadId });
-      if (response?.ok && response.state) {
-        useAppStore.setState(response.state);
+      if (!response?.ok || !response.state) {
+        throw new Error(response?.error ?? "Unable to select thread");
       }
-      await refreshState();
+      useAppStore.setState(response.state);
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : "Unable to select thread");
     }
@@ -344,6 +367,29 @@ function App() {
   }
 
   if (threads.length === 0) {
+    if (threadLoadState === "idle" || threadLoadState === "loading") {
+      return (
+        <main className="flex min-h-[500px] w-full items-center justify-center bg-background text-on-background">
+          <p className="text-sm text-on-surface-variant">Loading your threads…</p>
+        </main>
+      );
+    }
+
+    if (threadLoadState === "error") {
+      return (
+        <main className="flex min-h-[500px] w-full flex-col items-center justify-center gap-3 bg-background px-6 text-center text-on-background">
+          <p className="text-sm text-error">{threadLoadError ?? "Unable to load your threads."}</p>
+          <button
+            type="button"
+            onClick={() => setThreadReloadKey((value) => value + 1)}
+            className="rounded-lg border border-outline-variant px-4 py-2 text-xs font-semibold text-on-surface transition-colors hover:bg-surface-container"
+          >
+            Retry
+          </button>
+        </main>
+      );
+    }
+
     return (
       <WelcomePage
         loading={loading}
