@@ -48,6 +48,13 @@ export interface ThreadSummary {
 export interface ThreadContext {
   summary: ThreadSummary | null;
   memories: Memory[];
+  total_count: number;
+  next_cursor: string | null;
+}
+
+export interface MemoryPage {
+  items: Memory[];
+  next_cursor: string | null;
 }
 
 export interface ApiSettings {

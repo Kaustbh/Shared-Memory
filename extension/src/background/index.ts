@@ -193,7 +193,7 @@ browser.runtime.onMessage.addListener(async (message: MessageRequest): Promise<M
         case "thread/summary":
         return { ok: true, result: await getThreadSummary(message.threadId) };
       case "thread/memories":
-        return { ok: true, result: await getThreadMemories(message.threadId) };
+        return { ok: true, result: await getThreadMemories(message.threadId, message.cursor ?? null, message.limit ?? 10) };
       case "selection/current":
       case "insertion/insert":
         return { ok: false, error: "Message must be handled by the content script" };

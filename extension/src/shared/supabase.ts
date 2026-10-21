@@ -132,6 +132,16 @@ export async function getCurrentSession(): Promise<Session | null> {
   });
 }
 
+export async function refreshCurrentSession(): Promise<Session | null> {
+  return authOperationMutex.runExclusive(async () => {
+    const { data, error } = await getSupabaseClient().auth.refreshSession();
+    if (error) {
+      throw new Error(error.message);
+    }
+    return data.session;
+  });
+}
+
 export async function getVerifiedSession(): Promise<{ session: Session; user: User } | null> {
   return authOperationMutex.runExclusive(async () => {
     const client = getSupabaseClient();

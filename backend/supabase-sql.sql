@@ -231,6 +231,9 @@ create policy manual_selections_delete_own on public.manual_selections for delet
 );
 
 alter table public.atomic_memories enable row level security;
+drop index if exists public.ix_atomic_memories_thread_last_updated_id;
+create index if not exists ix_atomic_memories_thread_first_seen_id
+  on public.atomic_memories (thread_id, first_seen_at desc, id desc);
 drop policy if exists atomic_memories_select_own on public.atomic_memories;
 drop policy if exists atomic_memories_insert_own on public.atomic_memories;
 drop policy if exists atomic_memories_update_own on public.atomic_memories;

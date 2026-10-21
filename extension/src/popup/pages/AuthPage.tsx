@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { browser } from "../../shared/browser";
 import { useAppStore } from "../../store/useAppStore";
+import type { BackgroundState } from "../../shared/types";
 
 async function sendMessage<T>(message: unknown): Promise<T> {
   const response = await browser.runtime.sendMessage(message);
@@ -20,6 +21,18 @@ export function AuthPage() {
   const [localSuccess, setLocalSuccess] = useState<string | null>(null);
   const { error } = useAppStore();
 
+  function applyAuthenticatedState(state: BackgroundState): void {
+    useAppStore.setState({
+      apiBaseUrl: state.apiBaseUrl,
+      authenticated: state.authenticated,
+      user: state.user,
+      threads: state.threads,
+      activeThreadId: state.activeThreadId,
+      queue: state.queue,
+      loading: false,
+      error: null,
+    });
+  }
   async function handleAuth() {
     setLocalError(null);
     setLocalSuccess(null);
@@ -29,9 +42,13 @@ export function AuthPage() {
         mode === "login"
           ? { type: "auth/login", email, password }
           : { type: "auth/register", email, password };
-      const response = await sendMessage<{ text?: string }>(message);
+      const response = await sendMessage<{ text?: string; state?: BackgroundState }>(message);
       setLocalSuccess(response.text ?? (mode === "login" ? "Logged in." : "Account created."));
-      await refreshState();
+      if (response.state) {
+        applyAuthenticatedState(response.state);
+      } else {
+        await refreshState();
+      }
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : "Auth failed");
       useAppStore.setState({ loading: false });
@@ -43,9 +60,13 @@ export function AuthPage() {
     setLocalSuccess(null);
     useAppStore.setState({ loading: true });
     try {
-      const response = await sendMessage<{ text?: string }>({ type: "auth/google" });
+      const response = await sendMessage<{ text?: string; state?: BackgroundState }>({ type: "auth/google" });
       setLocalSuccess(response.text ?? "Logged in with Google.");
-      await refreshState();
+      if (response.state) {
+        applyAuthenticatedState(response.state);
+      } else {
+        await refreshState();
+      }
     } catch (error) {
       setLocalError(error instanceof Error ? error.message : "Google sign-in failed");
       useAppStore.setState({ loading: false });

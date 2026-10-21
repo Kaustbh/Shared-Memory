@@ -1,7 +1,7 @@
 import { type Session } from "@supabase/supabase-js";
 import { browser } from "../shared/browser";
-import type { BackgroundState, Memory, Thread, ThreadContext, ThreadSummary, User } from "../shared/types";
-import { getActiveThreadId, getAppStateSnapshot, getCaptureEnabled, getQueue, getSettings, setActiveThreadId, setCaptureEnabled, setQueue, setSettings, setThreads, getThreads } from "../shared/storage";
+import type { BackgroundState, Memory, MemoryPage, Thread, ThreadContext, ThreadSummary, User } from "../shared/types";
+import { clearUserData, getActiveThreadId, getAppStateSnapshot, getCaptureEnabled, getQueue, getSettings, getThreadContextCache, setActiveThreadId, setCaptureEnabled, setQueue, setSettings, setThreadContextCache, setThreads, getThreads, removeThreadContextCache } from "../shared/storage";
 import {
   completeSupabaseAuthCode,
   completeSupabaseAuthRedirect,
@@ -9,6 +9,7 @@ import {
   getSupabaseAuthRedirectUrl,
   getSupabaseClient,
   getSupabaseEmailRedirectUrl,
+  refreshCurrentSession,
   verifySessionToken,
   mapSupabaseUser,
 } from "../shared/supabase";
@@ -68,6 +69,7 @@ function authErrorMessage(error: unknown, fallback = "Authentication failed"): s
 async function resolveSessionState(): Promise<{ session: Session | null; user: User | null }> {
   const session = await getCurrentSession();
   if (!session) {
+    await clearUserData();
     return { session: null, user: null };
   }
 
@@ -99,6 +101,7 @@ export async function saveApiSettings(apiBaseUrl: string): Promise<BackgroundSta
 }
 
 export async function signUp(email: string, password: string): Promise<{ session: Session | null; user: User | null }> {
+  await clearUserData();
   const supabase = getSupabaseClient();
   authLog("signUp:start", { email: email.trim().toLowerCase() });
   const response = await supabase.auth.signUp({
@@ -135,6 +138,7 @@ export async function signUp(email: string, password: string): Promise<{ session
 }
 
 export async function signInWithPassword(email: string, password: string): Promise<{ session: Session | null; user: User | null }> {
+  await clearUserData();
   const supabase = getSupabaseClient();
   authLog("password-login:start", { email: email.trim().toLowerCase() });
   const response = await supabase.auth.signInWithPassword({
@@ -195,6 +199,7 @@ export async function completeEmailVerification(code: string): Promise<{ session
 }
 
 export async function signInWithGoogle(): Promise<{ session: Session | null; user: User | null }> {
+  await clearUserData();
   const supabase = getSupabaseClient();
   const redirectTo = getSupabaseAuthRedirectUrl();
   authLog("google:start", { redirectTo });
@@ -252,10 +257,18 @@ export async function signInWithGoogle(): Promise<{ session: Session | null; use
 }
 
 export async function logout(): Promise<void> {
-  const supabase = getSupabaseClient();
-  const { error } = await supabase.auth.signOut({ scope: "local" });
-  await Promise.all([setThreads([]), setActiveThreadId(null), setQueue([])]);
-  if (error) {
+  let signOutError: unknown = null;
+  try {
+    const { error } = await getSupabaseClient().auth.signOut({ scope: "local" });
+    signOutError = error;
+  } catch (error) {
+    signOutError = error;
+  } finally {
+    // Remove all locally persisted user data even if remote session revocation fails.
+    await clearUserData();
+  }
+
+  if (signOutError) {
     throw new Error("Signed out locally, but the server could not revoke the session. Reconnect and sign out again.");
   }
 }
@@ -274,17 +287,28 @@ async function authorizedFetch<T>(path: string, init: RequestInit = {}): Promise
     throw new Error("Authentication expired");
   }
 
-  const headers = new Headers(init.headers ?? {});
-  headers.set("Content-Type", "application/json");
-  headers.set("Authorization", `Bearer ${accessToken}`);
-
   const url = new URL(path, settings.apiBaseUrl).toString();
-  authLog("request:start", { path, url });
-  const response = await fetch(url, { ...init, headers });
+  const requestWithToken = (token: string) => {
+    const headers = new Headers(init.headers ?? {});
+    headers.set("Content-Type", "application/json");
+    headers.set("Authorization", `Bearer ${token}`);
+    return fetch(url, { ...init, headers });
+  };
 
+  authLog("request:start", { path, url });
+  let response = await requestWithToken(accessToken);
+
+  // if (response.status === 401) {
+  //   authLog("request:401-refresh", { path });
+  //   const refreshedSession = await refreshCurrentSession().catch(() => null);
+  //   if (refreshedSession?.access_token) {
+  //     response = await requestWithToken(refreshedSession.access_token);
+  //   }
+  // }
+  authLog("response ",{response});
   if (response.status === 401) {
     authLog("request:401", { path });
-    throw new Error("The backend rejected this session. Please retry or sign in again.");
+    throw new Error("The Server rejected this session. Please sign in again.");
   }
 
   if (!response.ok) {
@@ -310,12 +334,20 @@ export async function createThread(title: string, description: string | undefine
     method: "POST",
     body: JSON.stringify({ title, description, color }),
   });
-  const threads = await getThreads();
-  await setThreads([thread, ...threads.filter((entry) => entry.id !== thread.id)]);
+  const previousThreadId = await getActiveThreadId();
+  await Promise.all([
+    setThreads([thread, ...(await getThreads()).filter((entry) => entry.id !== thread.id)]),
+    setActiveThreadId(thread.id),
+    removeThreadContextCache(previousThreadId),
+  ]);
   return thread;
 }
 
 export async function selectThread(threadId: string): Promise<BackgroundState> {
+  const previousThreadId = await getActiveThreadId();
+  if (previousThreadId !== threadId) {
+    await removeThreadContextCache(previousThreadId);
+  }
   await setActiveThreadId(threadId);
   return buildState();
 }
@@ -333,19 +365,32 @@ export async function getThreadSummary(threadId: string): Promise<ThreadSummary>
   );
 }
 
-export async function getThreadMemories(threadId: string): Promise<Memory[]> {
-  return coalesceRead(`thread:${threadId}:memories`, () =>
-    authorizedFetch<Memory[]>(`/api/v1/memories/threads/${threadId}`)
+export async function getThreadMemories(threadId: string, cursor: string | null = null, limit = 10): Promise<MemoryPage> {
+  const pageSize = Number.isInteger(limit) ? Math.min(Math.max(limit, 1), 50) : 10;
+  const params = new URLSearchParams({ limit: String(pageSize) });
+  if (cursor) {
+    params.set("cursor", cursor);
+  }
+  const query = params.toString();
+  return coalesceRead(`thread:${threadId}:memories:${query}`, () =>
+    authorizedFetch<MemoryPage>(`/api/v1/memories/threads/${threadId}?${query}`)
   );
 }
 
 export async function getThreadContext(threadId: string): Promise<ThreadContext> {
-  return coalesceRead(`thread:${threadId}:context`, () =>
-    authorizedFetch<ThreadContext>(`/api/v1/memories/threads/${threadId}/context`)
-  );
+  return coalesceRead(`thread:${threadId}:context`, async () => {
+    const cached = await getThreadContextCache(threadId);
+    if (cached) {
+      return cached;
+    }
+    const context = await authorizedFetch<ThreadContext>(`/api/v1/memories/threads/${threadId}/context`);
+    await setThreadContextCache(threadId, context);
+    return context;
+  });
 }
 
 export async function createManualMemory(threadId: string, title: string, content: string): Promise<Memory> {
+  await removeThreadContextCache(threadId);
   return authorizedFetch<Memory>(`/api/v1/memories/threads/${threadId}`, {
     method: "POST",
     body: JSON.stringify({ title, content }),
@@ -353,6 +398,10 @@ export async function createManualMemory(threadId: string, title: string, conten
 }
 
 export async function enqueueEvent(kind: "turn" | "selection", payload: unknown): Promise<number> {
+  const threadId = typeof payload === "object" && payload && "thread_id" in payload && typeof payload.thread_id === "string"
+    ? payload.thread_id
+    : null;
+  await removeThreadContextCache(threadId);
   const queue = await getQueue();
   queue.push({
     id: crypto.randomUUID(),
@@ -388,6 +437,10 @@ export async function flushQueue(): Promise<{ processed: number; failed: number 
 
   for (const item of queue) {
     try {
+      const threadId = typeof item.payload === "object" && item.payload && "thread_id" in item.payload && typeof item.payload.thread_id === "string"
+        ? item.payload.thread_id
+        : null;
+      await removeThreadContextCache(threadId);
       if (item.kind === "turn") {
         await authorizedFetch("/api/v1/capture/turns", { method: "POST", body: JSON.stringify(item.payload) });
       } else {

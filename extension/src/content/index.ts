@@ -184,15 +184,32 @@ async function insertThreadMemories(input: HTMLElement | HTMLTextAreaElement): P
     return;
   }
 
-  const response = await safeSendMessage({ type: "thread/memories", threadId });
-  if (generation !== notificationGeneration || !notificationRoot) {
-    return;
-  }
-  if (!response?.ok || !Array.isArray(response.result)) {
-    return;
+  const memoryPayloads: unknown[] = [];
+  const seenCursors = new Set<string>();
+  let cursor: string | null = null;
+
+  while (true) {
+    const response = await safeSendMessage({ type: "thread/memories", threadId, cursor, limit: 50 });
+    if (generation !== notificationGeneration || !notificationRoot) {
+      return;
+    }
+    const page = response?.ok && response.result && typeof response.result === "object"
+      ? response.result as { items?: unknown; next_cursor?: unknown }
+      : null;
+    if (!page || !Array.isArray(page.items)) {
+      return;
+    }
+    memoryPayloads.push(...page.items);
+
+    const nextCursor = typeof page.next_cursor === "string" && page.next_cursor ? page.next_cursor : null;
+    if (!nextCursor || seenCursors.has(nextCursor)) {
+      break;
+    }
+    seenCursors.add(nextCursor);
+    cursor = nextCursor;
   }
 
-  const memories = (response.result as unknown[]).filter(
+  const memories = memoryPayloads.filter(
     (memory: unknown): memory is { id: string; title: string; canonical_text: string } =>
       Boolean(memory && typeof memory === "object" &&
         typeof (memory as { id?: unknown }).id === "string" &&

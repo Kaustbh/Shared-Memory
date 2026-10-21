@@ -18,8 +18,11 @@ interface DashboardPageProps {
   error: string | null;
   localError: string | null;
   localSuccess: string | null;
-  selectedMemoryIds: Set<string>;
-  searchQuery: string;
+  totalMemoryCount: number;
+  hasMoreMemories: boolean;
+  isLoadingMoreMemories: boolean;
+  memorySentinelRef: React.Ref<HTMLDivElement>;
+
   onSelectThread: (id: string) => void;
   onCreateThread: (title: string, description: string, color: string) => Promise<void>;
   onCreateMemory: (title: string, content: string) => Promise<void>;
@@ -29,9 +32,6 @@ interface DashboardPageProps {
   onCaptureSelection: () => void;
   onLogout: () => void;
   onInsert: (text: string) => void;
-  onInsertMemories: () => void;
-  onToggleMemory: (id: string) => void;
-  onSetSelectedMemoryIds: (ids: Set<string>) => void;
 }
 
 /* ── small reusable helpers ── */
@@ -55,30 +55,6 @@ function GlassCard({ children, className = "", style = {}, onClick }: { children
       }}
     >
       {children}
-    </div>
-  );
-}
-
-function CustomCheckbox({ checked, onChange }: { checked: boolean; onChange: () => void }) {
-  return (
-    <div
-      onClick={(e) => { e.stopPropagation(); onChange(); }}
-      className="flex items-center justify-center cursor-pointer transition-all flex-shrink-0"
-      style={{
-        width: 16,
-        height: 16,
-        borderRadius: 4,
-        background: checked ? "#ff2d78" : "rgba(255,255,255,0.05)",
-        border: checked ? "1px solid #ff2d78" : "1px solid rgba(255,255,255,0.2)",
-        boxShadow: checked ? "0 0 8px rgba(255,45,120,0.4)" : "none",
-        marginTop: 2,
-      }}
-    >
-      {checked && (
-        <svg className="w-3 h-3 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="3" d="M5 13l4 4L19 7" />
-        </svg>
-      )}
     </div>
   );
 }
@@ -147,7 +123,10 @@ export function DashboardPage({
   error,
   localError,
   localSuccess,
-  selectedMemoryIds,
+  totalMemoryCount,
+  hasMoreMemories,
+  isLoadingMoreMemories,
+  memorySentinelRef,
   onSelectThread,
   onCreateThread,
   onCreateMemory,
@@ -157,9 +136,6 @@ export function DashboardPage({
   onCaptureSelection,
   onLogout,
   onInsert,
-  onInsertMemories,
-  onToggleMemory,
-  onSetSelectedMemoryIds,
 }: DashboardPageProps) {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [showModal, setShowModal] = useState(false);
@@ -195,17 +171,6 @@ export function DashboardPage({
     return (m.title?.toLowerCase().includes(query) ?? false) || 
            (m.canonical_text?.toLowerCase().includes(query) ?? false);
   });
-
-  const allSelected = filteredMemories.length > 0 && 
-                      filteredMemories.every((m) => selectedMemoryIds.has(m.id));
-
-  function handleToggleSelectAll() {
-    if (allSelected) {
-      onSetSelectedMemoryIds(new Set());
-    } else {
-      onSetSelectedMemoryIds(new Set(filteredMemories.map(m => m.id)));
-    }
-  }
 
   async function handleCreate(title: string, description: string, color: string) {
     setModalError(null);
@@ -585,38 +550,9 @@ export function DashboardPage({
             <div className="flex items-center gap-2 mb-2">
               <span className="material-symbols-outlined text-[18px]" style={{ color: "#ff2d78" }}>bookmark</span>
               <h2 className="font-bold text-sm" style={{ fontFamily: "Sora, sans-serif", color: "#e8e0f0" }}>Memories</h2>
-              <span className="text-[10px]" style={{ color: "#5a5068", fontFamily: "Space Grotesk, sans-serif" }}>{filteredMemories.length}</span>
-
-              {/* Select-all custom checkbox */}
-              {filteredMemories.length > 0 && (
-                <div 
-                  className="flex items-center gap-1.5 ml-1 cursor-pointer transition-opacity hover:opacity-80" 
-                  onClick={handleToggleSelectAll}
-                  title={allSelected ? "Deselect all" : "Select all"}
-                >
-                  <CustomCheckbox checked={allSelected} onChange={handleToggleSelectAll} />
-                  <span className="text-[9px] uppercase tracking-wider" style={{ color: "#5a5068", fontFamily: "Space Grotesk, sans-serif" }}>
-                    All
-                  </span>
-                </div>
-              )}
-
-              {/* Insert selected memories */}
-              {selectedMemoryIds.size > 0 && (
-                <button
-                  onClick={onInsertMemories}
-                  className="ml-auto flex items-center gap-0.5 px-2 py-0.5 rounded-full text-[10px] font-bold transition-all active:scale-90 hover:brightness-110"
-                  style={{
-                    background: "rgba(0,255,204,0.1)",
-                    border: "1px solid rgba(0,255,204,0.25)",
-                    color: "#00ffcc",
-                    fontFamily: "Space Grotesk, sans-serif",
-                  }}
-                >
-                  <span className="material-symbols-outlined text-[12px]">arrow_outward</span>
-                  Insert ({selectedMemoryIds.size})
-                </button>
-              )}
+              <span className="ml-auto text-[10px]" style={{ color: "#5a5068", fontFamily: "Space Grotesk, sans-serif" }}>
+                Showing {memories.length} / {totalMemoryCount}
+              </span>
             </div>
 
             {/* Memory search and manual creation */}
@@ -661,7 +597,6 @@ export function DashboardPage({
             ) : (
               <div className="space-y-2">
                 {filteredMemories.map((memory) => {
-                  const selected = selectedMemoryIds.has(memory.id);
                   const isExpanded = expandedMemories.has(memory.id);
                   return (
                     <GlassCard
@@ -669,13 +604,11 @@ export function DashboardPage({
                       className="p-3 transition-all cursor-pointer group"
                       onClick={() => toggleMemoryExpanded(memory.id)}
                       style={{
-                        border: selected ? "1px solid rgba(255,45,120,0.15)" : "1px solid rgba(48,40,64,0.4)",
-                        background: selected ? "rgba(255,45,120,0.02)" : "rgba(20,20,34,0.4)",
+                        border: "1px solid rgba(48,40,64,0.4)",
+                        background: "rgba(20,20,34,0.4)",
                       }}
                     >
                       <div className="flex items-start gap-2.5">
-                        <CustomCheckbox checked={selected} onChange={() => onToggleMemory(memory.id)} />
-                        
                         <div className="flex-1 min-w-0">
                           <div className="flex items-start justify-between gap-1 mb-0.5">
                             <h4 className="font-bold text-xs leading-snug pt-0.5" style={{ fontFamily: "Sora, sans-serif", color: "#e8e0f0" }}>
@@ -710,6 +643,12 @@ export function DashboardPage({
                     </GlassCard>
                   );
                 })}
+              </div>
+            )}
+            {hasMoreMemories && <div ref={memorySentinelRef} className="h-px" aria-hidden="true" />}
+            {isLoadingMoreMemories && (
+              <div className="py-3 text-center text-[10px]" style={{ color: "#5a5068", fontFamily: "Space Grotesk, sans-serif" }}>
+                Loading more memories...
               </div>
             )}
           </section>

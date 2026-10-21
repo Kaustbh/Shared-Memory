@@ -1,4 +1,4 @@
-from sqlalchemy import DateTime, ForeignKey, Numeric, String, Text
+from sqlalchemy import DateTime, ForeignKey, Index, Numeric, String, text, Text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -8,6 +8,14 @@ from app.models.common import TimestampMixin, UUIDMixin
 
 class AtomicMemory(UUIDMixin, TimestampMixin, Base):
     __tablename__ = "atomic_memories"
+    __table_args__ = (
+        Index(
+            "ix_atomic_memories_thread_first_seen_id", 
+            "thread_id", 
+            text("first_seen_at DESC"), 
+            text("id DESC")
+        ),
+    )
 
     thread_id: Mapped[object] = mapped_column(UUID(as_uuid=True), ForeignKey("memory_threads.id", ondelete="cascade"), nullable=False, index=True)
     user_id: Mapped[object] = mapped_column(UUID(as_uuid=True), ForeignKey("users.id", ondelete="cascade"), nullable=False)

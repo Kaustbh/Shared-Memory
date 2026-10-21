@@ -22,7 +22,7 @@ export type MessageRequest =
   | { type: "memories/search"; query: string; threadId?: string | null; memoryType?: string | null }
   | { type: "thread/context"; threadId: string }
   | { type: "thread/summary"; threadId: string }
-  | { type: "thread/memories"; threadId: string }
+  | { type: "thread/memories"; threadId: string; cursor?: string | null; limit?: number }
   | { type: "permissions/request"; apiBaseUrl: string };
 
 export type MessageResponse =

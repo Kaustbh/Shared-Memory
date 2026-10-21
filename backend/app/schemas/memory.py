@@ -30,6 +30,13 @@ class MemoryRead(Timestamped):
 class ThreadContextRead(BaseModel):
     summary: ThreadSummaryRead | None
     memories: list[MemoryRead]
+    total_count: int
+    next_cursor: str | None
+
+
+class MemoryPageRead(BaseModel):
+    items: list[MemoryRead]
+    next_cursor: str | None
 
 
 class ManualMemoryCreate(BaseModel):

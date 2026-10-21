@@ -5,7 +5,7 @@ import { browser } from "../shared/browser";
 import { sha256Hex } from "../shared/hash";
 import "../styles/app.css";
 import { useAppStore } from "../store/useAppStore";
-import type { Memory, Thread, ThreadContext } from "../shared/types";
+import type { MemoryPage, Thread, ThreadContext } from "../shared/types";
 import { completeSupabaseAuthRedirect } from "../shared/supabase";
 import { AuthPage } from "./pages/AuthPage";
 import { WelcomePage } from "./pages/WelcomePage";
@@ -40,8 +40,12 @@ function App() {
   } = useAppStore();
   const [localError, setLocalError] = useState<string | null>(null);
   const [localSuccess, setLocalSuccess] = useState<string | null>(null);
-  const [selectedMemoryIds, setSelectedMemoryIds] = useState<Set<string>>(new Set());
   const [isCapturingEnabled, setIsCapturingEnabled] = useState(false);
+  const [totalMemoryCount, setTotalMemoryCount] = useState(0);
+  const [nextMemoryCursor, setNextMemoryCursor] = useState<string | null>(null);
+  const [isFetchingMoreMemories, setIsFetchingMoreMemories] = useState(false);
+  const [memoryContextReloadKey, setMemoryContextReloadKey] = useState(0);
+  const [memorySentinel, setMemorySentinel] = useState<HTMLDivElement | null>(null);
   const [authCallbackHandled, setAuthCallbackHandled] = useState(false);
   const [threadLoadState, setThreadLoadState] = useState<"idle" | "loading" | "loaded" | "error">("idle");
   const [threadLoadError, setThreadLoadError] = useState<string | null>(null);
@@ -139,30 +143,99 @@ function App() {
   useEffect(() => {
     if (!activeThreadId) {
       useAppStore.setState({ summary: null, memories: [] });
+      setTotalMemoryCount(0);
+      setNextMemoryCursor(null);
       return;
     }
 
     let cancelled = false;
     useAppStore.setState({ summary: null, memories: [] });
-    setSelectedMemoryIds(new Set());
+    setTotalMemoryCount(0);
+    setNextMemoryCursor(null);
 
     void browser.runtime.sendMessage({ type: "thread/context", threadId: activeThreadId }).then((response) => {
-      if (cancelled || !response?.ok || !response.result) {
+      if (cancelled) {
         return;
       }
+      if (!response?.ok || !response.result) {
+        throw new Error(response?.error ?? "Unable to load thread context");
+      }
       const context = response.result as ThreadContext;
+      if (!Array.isArray(context.memories) || !Number.isInteger(context.total_count)) {
+        throw new Error("Invalid thread context response");
+      }
       useAppStore.setState({ summary: context.summary, memories: context.memories });
-      setSelectedMemoryIds(new Set(context.memories.map((memory) => memory.id)));
-    }).catch(() => {
+      setTotalMemoryCount(context.total_count);
+      setNextMemoryCursor(context.next_cursor);
+    }).catch((requestError) => {
       if (!cancelled) {
         useAppStore.setState({ summary: null, memories: [] });
+        setTotalMemoryCount(0);
+        setNextMemoryCursor(null);
+        setLocalError(requestError instanceof Error ? requestError.message : "Unable to load thread context");
       }
     });
 
     return () => {
       cancelled = true;
     };
-  }, [activeThreadId]);
+  }, [activeThreadId, memoryContextReloadKey]);
+
+  useEffect(() => {
+    if (!memorySentinel || !activeThreadId || !nextMemoryCursor) {
+      return;
+    }
+
+    let disposed = false;
+    let fetching = false;
+    const observer = new IntersectionObserver((entries) => {
+      if (disposed || fetching || !entries.some((entry) => entry.isIntersecting)) {
+        return;
+      }
+
+      fetching = true;
+      setIsFetchingMoreMemories(true);
+      const cursor = nextMemoryCursor;
+      void browser.runtime.sendMessage({ type: "thread/memories", threadId: activeThreadId, cursor, limit: 10 })
+        .then((response) => {
+          if (disposed) {
+            return;
+          }
+          if (!response?.ok || !response.result) {
+            throw new Error(response?.error ?? "Unable to load more memories");
+          }
+          const page = response.result as MemoryPage;
+          if (!Array.isArray(page.items)) {
+            throw new Error("Invalid memory page response");
+          }
+          useAppStore.setState((state) => {
+            if (state.activeThreadId !== activeThreadId) {
+              return state;
+            }
+            const existing = new Set(state.memories.map((memory) => memory.id));
+            return { memories: [...state.memories, ...page.items.filter((memory) => !existing.has(memory.id))] };
+          });
+          setNextMemoryCursor(page.next_cursor);
+        })
+        .catch((requestError) => {
+          if (!disposed) {
+            setLocalError(requestError instanceof Error ? requestError.message : "Unable to load more memories");
+          }
+        })
+        .finally(() => {
+          fetching = false;
+          if (!disposed) {
+            setIsFetchingMoreMemories(false);
+          }
+        });
+    }, { rootMargin: "160px 0px" });
+
+    observer.observe(memorySentinel);
+    return () => {
+      disposed = true;
+      observer.disconnect();
+    };
+  }, [activeThreadId, memorySentinel, nextMemoryCursor]);
 
 
   async function handleCreateThread(title: string, description: string, color: string) {
@@ -215,9 +288,7 @@ function App() {
       if (!response?.ok || !response.result) {
         throw new Error(response?.error ?? "Unable to save memory");
       }
-      const created = response.result as Memory;
-      useAppStore.setState({ memories: [created, ...memories.filter((memory) => memory.id !== created.id)] });
-      setSelectedMemoryIds((current) => new Set(current).add(created.id));
+      setMemoryContextReloadKey((value) => value + 1);
       setLocalSuccess("Memory saved successfully.");
     } catch (error) {
       throw new Error(error instanceof Error ? error.message : "Unable to save memory");
@@ -337,31 +408,6 @@ function App() {
     }
   }
 
-  function buildContextBlock(selectedIds: Set<string>, includeSummary: boolean): string {
-    const parts: string[] = ["[Memory Context — Shared Memory Extension]"];
-    if (includeSummary && summary) {
-      parts.push(`Summary:\n${summary.summary_text}`);
-    }
-    const selected = memories.filter((m) => selectedIds.has(m.id));
-    if (selected.length > 0) {
-      parts.push("Key facts:");
-      selected.forEach((m) => parts.push(`• ${m.title}: ${m.canonical_text}`));
-    }
-    parts.push("---\nWith this context in mind, please help me with:");
-    return parts.join("\n\n");
-  }
-
-
-
-  function toggleMemory(id: string) {
-    setSelectedMemoryIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
-      return next;
-    });
-  }
-
   if (!authenticated) {
     return <AuthPage />;
   }
@@ -421,7 +467,10 @@ function App() {
       error={error}
       localError={localError}
       localSuccess={localSuccess}
-      selectedMemoryIds={selectedMemoryIds}
+      totalMemoryCount={totalMemoryCount}
+      hasMoreMemories={Boolean(nextMemoryCursor)}
+      isLoadingMoreMemories={isFetchingMoreMemories}
+      memorySentinelRef={setMemorySentinel}
       onSelectThread={(id) => void handleSelectThread(id)}
       onCreateThread={async (title, description, color) => {
         setLocalError(null);
@@ -434,9 +483,6 @@ function App() {
       onCaptureSelection={() => void handleCaptureSelection()}
       onLogout={() => browser.runtime.sendMessage({ type: "auth/logout" }).then(() => refreshState()).catch(() => undefined)}
       onInsert={(text) => void handleInsert(text)}
-      onInsertMemories={() => void handleInsert(buildContextBlock(selectedMemoryIds, Boolean(summary)))}
-      onToggleMemory={(id) => toggleMemory(id)}
-      onSetSelectedMemoryIds={setSelectedMemoryIds}
     />
   );
 }
