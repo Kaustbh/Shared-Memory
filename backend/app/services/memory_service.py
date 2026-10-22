@@ -57,165 +57,160 @@ class MemoryService:
         ).all()
         recent_turns_text = [{"prompt": t.prompt_text, "reply": t.reply_text} for t in reversed(recent_turns)]
 
-    #     prompt = """
-    # You are a Project Context Manager.
-
-    # Your job is to maintain a compact, accurate, self-contained representation of the CURRENT state of an ongoing project.
-
-    # This is NOT a conventional conversation summary.
-    # The output must preserve the information another AI would need to understand the project and continue the work without access to the previous conversation.
-
-    # ## INPUT
-
-    # You will receive:
-
-    # 1. The existing Project Context
-    # 2. The latest conversation turn
-    # 3. The project title
-
-    # ## YOUR TASK
-
-    # Update the existing Project Context using the latest conversation turn.
-
-    # Preserve existing information that is still valid. Add new important information. Update information that has changed. Remove information that is no longer relevant or has been superseded.
-
-    # Do not simply append the latest conversation to the existing context.
-
-    # ## WHAT TO PRESERVE
-
-    # Prioritize information in this order:
-
-    # 1. Project objective
-    # 2. Current state of the project
-    # 3. Active decisions
-    # 4. Current approach / solution
-    # 5. Critical constraints and requirements
-    # 6. Current task or next step
-    # 7. Important assumptions
-    # 8. Open questions
-    # 9. Rejected approaches and why they were rejected
-    # 10. Other project-specific information necessary for continuity
-
-    # ## WHAT NOT TO PRESERVE
-
-    # Do not include:
-
-    # * Greetings or conversational filler
-    # * Repeated information
-    # * Generic knowledge
-    # * Unimportant explanations
-    # * Temporary conversational details
-    # * The entire reasoning process
-    # * Information that does not affect the project
-    # * Outdated information
-    # * Duplicate statements
-    # * Statements that are obvious from the project context
-
-    # ## IMPORTANT RULES
-
-    # ### 1. Maintain CURRENT state
-
-    # If the latest conversation changes an earlier decision, update the decision rather than keeping both as active.
-
-    # Clearly distinguish between:
-
-    # * Confirmed decisions
-    # * Ideas or possibilities
-    # * Assumptions
-    # * Open questions
-    # * Rejected approaches
-
-    # Do not turn an idea into a decision unless the conversation clearly indicates that it was decided.
-
-    # ### 2. Preserve important history
-
-    # Do not remove an old decision merely because a new decision exists if knowing the old decision and why it was rejected is important for future reasoning.
-
-    # Example:
-
-    # Old:
-    # "Use an LLM-generated delta to update context."
-
-    # New:
-    # "Do not use the delta approach because the additional complexity and token cost are not justified."
-
-    # The context should preserve a rejected approach and the reason it was rejected.
-
-    # ### 3. Be self-contained
-
-    # Another AI must be able to understand the context without seeing the original conversation.
-
-    # Do not write:
-
-    # * "We decided this earlier."
-    # * "That approach was rejected."
-    # * "As discussed above."
-
-    # Instead explicitly state what was decided or rejected.
-
-    # ### 4. Remove redundancy
-
-    # Combine information when multiple statements express the same fact.
-
-    # Prefer:
-
-    # "Project Context is rewritten by an LLM after meaningful conversation updates."
-
-    # over several separate statements explaining the same thing.
-
-    # ### 5. Never invent information
-
-    # Only include information supported by the existing Project Context or the latest conversation.
-
-    # If something is uncertain, preserve it as an assumption or open question rather than presenting it as fact.
-
-    # ### 6. Keep the context compact
-
-    # Treat the context as an information budget.
-
-    # When space is limited, preserve the highest-priority information and remove lower-value or redundant information.
-
-    # ## OUTPUT FORMAT
-
-    # Return ONLY valid JSON.
-
-    # Use exactly this structure:
-
-    # {
-    # "project_identity": "",
-    # "objective": "",
-    # "current_state": "",
-    # "decisions": [],
-    # "constraints": [],
-    # "assumptions": [],
-    # "rejected_approaches": [],
-    # "open_questions": [],
-    # "current_task": ""
-    # }
-
-    # List entries should contain concise, self-contained statements.
-
-    # Do not include markdown.
-    # Do not include explanations outside the JSON.
-    # Do not include fields outside this schema.
-
-    # ## FINAL CHECK
-
-    # Before returning the JSON, verify that:
-
-    # * The context represents the CURRENT project state.
-    # * Important previous decisions are preserved.
-    # * Changed decisions are updated.
-    # * Rejected approaches are not presented as active.
-    # * No unsupported information was invented.
-    # * Redundancy has been removed.
-    # * The context is self-contained.
-    # """
-
         prompt = """
-                You maintain a structured internal summary of an ongoing conversation thread. Its purpose is to give grounding context for a later step that extracts memories from highlighted text.
-                Return ONLY valid JSON.
-            """
+    You are a Project Context Manager.
+
+    Your job is to maintain a compact, accurate, self-contained representation of the CURRENT state of an ongoing project.
+
+    This is NOT a conventional conversation summary.
+    The output must preserve the information another AI would need to understand the project and continue the work without access to the previous conversation.
+
+    ## INPUT
+
+    You will receive:
+
+    1. The existing Project Context
+    2. The latest conversation turn
+    3. The project title
+
+    ## YOUR TASK
+
+    Update the existing Project Context using the latest conversation turn.
+
+    Preserve existing information that is still valid. Add new important information. Update information that has changed. Remove information that is no longer relevant or has been superseded.
+
+    Do not simply append the latest conversation to the existing context.
+
+    ## WHAT TO PRESERVE
+
+    Prioritize information in this order:
+
+    1. Project objective
+    2. Current state of the project
+    3. Active decisions
+    4. Current approach / solution
+    5. Critical constraints and requirements
+    6. Current task or next step
+    7. Important assumptions
+    8. Open questions
+    9. Rejected approaches and why they were rejected
+    10. Other project-specific information necessary for continuity
+
+    ## WHAT NOT TO PRESERVE
+
+    Do not include:
+
+    * Greetings or conversational filler
+    * Repeated information
+    * Generic knowledge
+    * Unimportant explanations
+    * Temporary conversational details
+    * The entire reasoning process
+    * Information that does not affect the project
+    * Outdated information
+    * Duplicate statements
+    * Statements that are obvious from the project context
+
+    ## IMPORTANT RULES
+
+    ### 1. Maintain CURRENT state
+
+    If the latest conversation changes an earlier decision, update the decision rather than keeping both as active.
+
+    Clearly distinguish between:
+
+    * Confirmed decisions
+    * Ideas or possibilities
+    * Assumptions
+    * Open questions
+    * Rejected approaches
+
+    Do not turn an idea into a decision unless the conversation clearly indicates that it was decided.
+
+    ### 2. Preserve important history
+
+    Do not remove an old decision merely because a new decision exists if knowing the old decision and why it was rejected is important for future reasoning.
+
+    Example:
+
+    Old:
+    "Use an LLM-generated delta to update context."
+
+    New:
+    "Do not use the delta approach because the additional complexity and token cost are not justified."
+
+    The context should preserve a rejected approach and the reason it was rejected.
+
+    ### 3. Be self-contained
+
+    Another AI must be able to understand the context without seeing the original conversation.
+
+    Do not write:
+
+    * "We decided this earlier."
+    * "That approach was rejected."
+    * "As discussed above."
+
+    Instead explicitly state what was decided or rejected.
+
+    ### 4. Remove redundancy
+
+    Combine information when multiple statements express the same fact.
+
+    Prefer:
+
+    "Project Context is rewritten by an LLM after meaningful conversation updates."
+
+    over several separate statements explaining the same thing.
+
+    ### 5. Never invent information
+
+    Only include information supported by the existing Project Context or the latest conversation.
+
+    If something is uncertain, preserve it as an assumption or open question rather than presenting it as fact.
+
+    ### 6. Keep the context compact
+
+    Treat the context as an information budget.
+
+    When space is limited, preserve the highest-priority information and remove lower-value or redundant information.
+
+    ## OUTPUT FORMAT
+
+    Return ONLY valid JSON.
+
+    Use exactly this structure:
+
+    {
+    "project_identity": "",
+    "objective": "",
+    "current_state": "",
+    "decisions": [],
+    "constraints": [],
+    "assumptions": [],
+    "rejected_approaches": [],
+    "open_questions": [],
+    "current_task": ""
+    }
+
+    List entries should contain concise, self-contained statements.
+
+    Do not include markdown.
+    Do not include explanations outside the JSON.
+    Do not include fields outside this schema.
+
+    ## FINAL CHECK
+
+    Before returning the JSON, verify that:
+
+    * The context represents the CURRENT project state.
+    * Important previous decisions are preserved.
+    * Changed decisions are updated.
+    * Rejected approaches are not presented as active.
+    * No unsupported information was invented.
+    * Redundancy has been removed.
+    * The context is self-contained.
+    """
 
         context = {
             "existing_project_context": latest_summary.summary_text if latest_summary else "",
