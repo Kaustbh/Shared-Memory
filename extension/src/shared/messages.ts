@@ -10,6 +10,7 @@ export type MessageRequest =
   | { type: "threads/list" }
   | { type: "threads/create"; title: string; description?: string; color: string }
   | { type: "threads/select"; threadId: string }
+  | { type: "dashboard/open" }
   | { type: "memory/create"; threadId: string; title: string; content: string }
   | { type: "capture/turn"; payload: unknown }
   | { type: "capture/selection"; payload: unknown }

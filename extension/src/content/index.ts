@@ -1,6 +1,6 @@
 import { browser } from "../shared/browser";
 import { sha256Hex } from "../shared/hash";
-import { getCaptureEnabled, setCaptureEnabled } from "../shared/storage";
+import { getActiveThreadId, getCaptureEnabled, getThreadContextCache, getThreads, setCaptureEnabled } from "../shared/storage";
 import type { ConversationSnapshot, SiteAdapter } from "./adapters";
 import { createAdapter } from "./adapters";
 
@@ -162,73 +162,103 @@ function setNotificationInteractionPending(): void {
   }, 0);
 }
 
-async function insertThreadMemories(input: HTMLElement | HTMLTextAreaElement): Promise<void> {
+function showPillFeedback(message: string): void {
+  const button = notificationRoot?.querySelector(".insert-context-button") as HTMLButtonElement | null;
+  if (!button) {
+    return;
+  }
+  button.textContent = message;
+  button.title = message;
+}
+
+function formatSummaryForComposer(summaryText: string, threadTitle: string): string {
+  try {
+    const parsed: unknown = JSON.parse(summaryText);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return `[Thread Summary - ${threadTitle}]\n\n${summaryText}\n\n---\nWith this context in mind, please help me with:`;
+    }
+    const labels: Record<string, string> = {
+      project_identity: "Project",
+      objective: "Objective",
+      current_state: "Current State",
+      decisions: "Decisions",
+      constraints: "Constraints",
+      assumptions: "Assumptions",
+      rejected_approaches: "Rejected Approaches",
+      open_questions: "Open Questions",
+      current_task: "Current Task",
+    };
+    const body = Object.entries(parsed as Record<string, unknown>)
+      .map(([key, value]) => {
+        const values = (Array.isArray(value) ? value : [value])
+          .filter((entry): entry is string => typeof entry === "string" && Boolean(entry.trim()))
+          .map((entry) => entry.trim());
+        if (values.length === 0) {
+          return "";
+        }
+        const label = labels[key] ?? key.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+        const content = values.length > 1 ? values.map((entry) => `- ${entry}`).join("\n") : values[0];
+        return `### ${label}\n${content}`;
+      })
+      .filter(Boolean)
+      .join("\n\n");
+    return body
+      ? `[Thread Summary - ${threadTitle}]\n\n${body}\n\n---\nWith this context in mind, please help me with:`
+      : `[Thread Summary - ${threadTitle}]\n\n${summaryText}\n\n---\nWith this context in mind, please help me with:`;
+  } catch {
+    return `[Thread Summary - ${threadTitle}]\n\n${summaryText}\n\n---\nWith this context in mind, please help me with:`;
+  }
+}
+
+async function insertThreadContext(input: HTMLElement | HTMLTextAreaElement): Promise<void> {
   if (!isAuthenticated) {
+    showPillFeedback("Sign in to use thread context.");
     return;
   }
-  const generation = notificationGeneration;
-  const stateResponse = await safeSendMessage({ type: "state/get" });
-  if (generation !== notificationGeneration || !notificationRoot) {
+  // Keep the focused composer because interacting with the pill can close its UI.
+  const targetInput = notificationInput ?? input;
+  const button = notificationRoot?.querySelector(".insert-context-button") as HTMLButtonElement | null;
+  if (button?.disabled) {
     return;
   }
-  const state = stateResponse?.ok && stateResponse.state && typeof stateResponse.state === "object"
-    ? stateResponse.state as { authenticated?: boolean; activeThreadId?: string | null }
-    : null;
-  if (!state?.authenticated) {
-    isAuthenticated = false;
-    removeCaptureNotification();
-    return;
+  if (button) {
+    button.disabled = true;
   }
-  const threadId = state?.activeThreadId ?? null;
-  if (!threadId) {
-    return;
-  }
+  showPillFeedback("Loading thread context…");
 
-  const memoryPayloads: unknown[] = [];
-  const seenCursors = new Set<string>();
-  let cursor: string | null = null;
-
-  while (true) {
-    const response = await safeSendMessage({ type: "thread/memories", threadId, cursor, limit: 50 });
-    if (generation !== notificationGeneration || !notificationRoot) {
+  try {
+    const activeThreadId = await getActiveThreadId();
+    if (!activeThreadId) {
+      showPillFeedback("Select a thread in Shared Memory first.");
       return;
     }
-    const page = response?.ok && response.result && typeof response.result === "object"
-      ? response.result as { items?: unknown; next_cursor?: unknown }
-      : null;
-    if (!page || !Array.isArray(page.items)) {
+
+    const context = await getThreadContextCache(activeThreadId);
+    const summaryText = context?.summary?.summary_text;
+    if (typeof summaryText !== "string" || !summaryText.trim()) {
+      showPillFeedback("No cached rolling summary.");
       return;
     }
-    memoryPayloads.push(...page.items);
 
-    const nextCursor = typeof page.next_cursor === "string" && page.next_cursor ? page.next_cursor : null;
-    if (!nextCursor || seenCursors.has(nextCursor)) {
-      break;
+    const thread = (await getThreads()).find((entry) => entry.id === activeThreadId);
+    if (!targetInput.isConnected) {
+      showPillFeedback("Chat input is unavailable.");
+      return;
     }
-    seenCursors.add(nextCursor);
-    cursor = nextCursor;
+    await adapter.insertText(`${formatSummaryForComposer(summaryText, thread?.title ?? "Active Thread")}\n`, targetInput);
+  } catch {
+    showPillFeedback("Unable to insert context.");
+  } finally {
+    if (button?.isConnected) {
+      button.disabled = false;
+      window.setTimeout(() => {
+        if (button.isConnected && !button.disabled) {
+          button.textContent = "Insert Context";
+          button.title = "Insert active thread summary";
+        }
+      }, 1600);
+    }
   }
-
-  const memories = memoryPayloads.filter(
-    (memory: unknown): memory is { id: string; title: string; canonical_text: string } =>
-      Boolean(memory && typeof memory === "object" &&
-        typeof (memory as { id?: unknown }).id === "string" &&
-        typeof (memory as { title?: unknown }).title === "string" &&
-        typeof (memory as { canonical_text?: unknown }).canonical_text === "string" &&
-        (memory as { canonical_text: string }).canonical_text.trim()),
-  );
-  if (memories.length === 0 || !input.isConnected) {
-    return;
-  }
-  const memoryText = memories
-    .map((memory) => `${memory.title}\n${memory.canonical_text}`)
-    .join("\n\n");
-  const activeInput = notificationInput ?? input;
-  if (!activeInput.isConnected) {
-    return;
-  }
-  activeInput.focus();
-  await adapter.insertText(`${memoryText}\n`);
 }
 
 function renderCaptureNotification(input: HTMLElement | HTMLTextAreaElement): void {
@@ -253,7 +283,9 @@ function renderCaptureNotification(input: HTMLElement | HTMLTextAreaElement): vo
       :host { all: initial; }
       .pill-container {
         align-items: center;
-        border: 1px solid color-mix(in srgb, var(--accent, #7ee7c5) 32%, transparent);
+                background: rgba(64, 64, 64, 0.85);
+border: 1px solid rgba(0, 0, 0, 1);
+        // border: 1px solid color-mix(in srgb, var(--accent, #7ee7c5) 32%, transparent);
         border-radius: 999px;
         box-shadow: 0 8px 24px rgba(7, 17, 31, 0.24);
         display: inline-flex;
@@ -266,6 +298,8 @@ function renderCaptureNotification(input: HTMLElement | HTMLTextAreaElement): vo
         align-items: center;
         background: transparent;
         border: 0;
+//         background: rgba(255, 45, 120, 0.1);
+// border: 1px solid rgba(255, 45, 120, 0.3);
         border-radius: 999px;
         color: #e2e8f0;
         cursor: pointer;
@@ -279,9 +313,15 @@ function renderCaptureNotification(input: HTMLElement | HTMLTextAreaElement): vo
       .pill-segment:hover { background: rgba(255, 255, 255, 0.06); color: #7ee7c5; }
       .status-active { color: #7ee7c5; }
       .status-inactive { color: rgba(252, 211, 77, 0.9); }
-      .divider { background: rgba(71, 85, 105, 0.6); height: 14px; margin: 0 2px; width: 1px; }
+      .divider { background: rgb(255, 255, 255); height: 14px; margin: 0 2px; width: 1px; }
+      .insert-context-button:disabled { cursor: wait; opacity: 0.6;}
     `;
     shadowRoot.appendChild(style);
+    const contextButton = document.createElement("button");
+    contextButton.type = "button";
+    contextButton.className = "pill-segment insert-context-button";
+    contextButton.textContent = "Insert Context";
+    contextButton.title = "Insert active thread summary";
     const container = document.createElement("div");
     container.className = "pill-container";
     const statusButton = document.createElement("button");
@@ -293,11 +333,16 @@ function renderCaptureNotification(input: HTMLElement | HTMLTextAreaElement): vo
     const divider = document.createElement("div");
     divider.className = "divider";
     divider.setAttribute("aria-hidden", "true");
-    const memoryButton = document.createElement("button");
-    memoryButton.type = "button";
-    memoryButton.className = "pill-segment memory-button";
-    memoryButton.innerHTML = "<span>🧠</span><span>Insert Memory</span>";
-    container.append(statusButton, divider, memoryButton);
+    const dividerAfterContext = document.createElement("div");
+    dividerAfterContext.className = "divider";
+    dividerAfterContext.setAttribute("aria-hidden", "true");
+    const dismissButton = document.createElement("button");
+    dismissButton.type = "button";
+    dismissButton.className = "pill-segment dismiss-button";
+    dismissButton.setAttribute("aria-label", "Dismiss notification");
+    dismissButton.title = "Dismiss";
+    dismissButton.innerHTML = "<svg width=\"12\" height=\"12\" viewBox=\"0 0 12 12\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.75\" stroke-linecap=\"round\" aria-hidden=\"true\"><path d=\"M2.5 2.5l7 7M9.5 2.5l-7 7\"/></svg>";
+    container.append(statusButton, divider, contextButton, dividerAfterContext, dismissButton);
     shadowRoot.append(container);
     const toggleFromPill = async (): Promise<void> => {
       isCapturingEnabled = !(await getCaptureEnabled());
@@ -310,11 +355,14 @@ function renderCaptureNotification(input: HTMLElement | HTMLTextAreaElement): vo
       setNotificationInteractionPending();
       void toggleFromPill();
     });
-    memoryButton.addEventListener("pointerdown", (event) => {
-      event.preventDefault();
+    contextButton.addEventListener("click", (event) => {
       event.stopPropagation();
       setNotificationInteractionPending();
-      void insertThreadMemories(input);
+      void insertThreadContext(input);
+    });
+    dismissButton.addEventListener("click", (event) => {
+      event.stopPropagation();
+      removeCaptureNotification();
     });
   }
 

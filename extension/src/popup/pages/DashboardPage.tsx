@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import type { Memory, Thread, ThreadSummary, StoredQueueItem } from "../../shared/types";
 import { CreateThreadModal } from "../components/CreateThreadModal";
 import { CreateMemoryModal } from "../components/CreateMemoryModal";
@@ -145,6 +145,19 @@ export function DashboardPage({
   const [memoryModalError, setMemoryModalError] = useState<string | null>(null);
   const [threadSearch, setThreadSearch] = useState("");
   const [memorySearch, setMemorySearch] = useState("");
+  const [copyState, setCopyState] = useState<"idle" | "copying" | "copied" | "error">("idle");
+
+  useEffect(() => {
+    if (copyState !== "copied") {
+      return;
+    }
+    const timer = window.setTimeout(() => setCopyState("idle"), 1800);
+    return () => window.clearTimeout(timer);
+  }, [copyState]);
+
+  useEffect(() => {
+    setCopyState("idle");
+  }, [activeThreadId, memories.length]);
   
   const [summaryExpanded, setSummaryExpanded] = useState(false);
   const [expandedMemories, setExpandedMemories] = useState<Set<string>>(new Set());
@@ -171,6 +184,27 @@ export function DashboardPage({
     return (m.title?.toLowerCase().includes(query) ?? false) || 
            (m.canonical_text?.toLowerCase().includes(query) ?? false);
   });
+
+  async function handleCopyLoadedMemories() {
+    if (copyState === "copying" || memories.length === 0) {
+      return;
+    }
+    setCopyState("copying");
+    const text = [
+      `[Shared Memory - ${activeThread?.title ?? "Current Thread"}]`,
+      ...memories.map((memory) => `${memory.title}\n${memory.canonical_text}`),
+    ].join("\n\n");
+
+    try {
+      if (!navigator.clipboard?.writeText) {
+        throw new Error("Clipboard API unavailable");
+      }
+      await navigator.clipboard.writeText(text);
+      setCopyState("copied");
+    } catch {
+      setCopyState("error");
+    }
+  }
 
   async function handleCreate(title: string, description: string, color: string) {
     setModalError(null);
@@ -550,9 +584,30 @@ export function DashboardPage({
             <div className="flex items-center gap-2 mb-2">
               <span className="material-symbols-outlined text-[18px]" style={{ color: "#ff2d78" }}>bookmark</span>
               <h2 className="font-bold text-sm" style={{ fontFamily: "Sora, sans-serif", color: "#e8e0f0" }}>Memories</h2>
-              <span className="ml-auto text-[10px]" style={{ color: "#5a5068", fontFamily: "Space Grotesk, sans-serif" }}>
-                Showing {memories.length} / {totalMemoryCount}
-              </span>
+              <div className="ml-auto flex items-center gap-1.5">
+                <span className="text-[10px]" style={{ color: "#5a5068", fontFamily: "Space Grotesk, sans-serif" }}>
+                  Showing {memories.length} / {totalMemoryCount}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => void handleCopyLoadedMemories()}
+                  disabled={memories.length === 0 || copyState === "copying"}
+                  className="flex h-7 min-w-7 items-center justify-center gap-1 rounded-md px-1.5 transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
+                  style={{ color: copyState === "error" ? "#fb7185" : copyState === "copied" ? "#7ee7c5" : "#8d859c" }}
+                  title={copyState === "error" ? "Copy failed. Check clipboard permission and try again." : `Copy ${memories.length} loaded memories`}
+                  aria-label={copyState === "error" ? "Copy failed" : `Copy ${memories.length} loaded memories`}
+                  aria-live="polite"
+                >
+                  <span className="material-symbols-outlined text-[16px]">
+                    {copyState === "copied" ? "check" : copyState === "error" ? "error" : "content_copy"}
+                  </span>
+                  {copyState !== "idle" && (
+                    <span className="text-[9px] font-semibold" style={{ fontFamily: "Space Grotesk, sans-serif" }}>
+                      {copyState === "copying" ? "Copying" : copyState === "copied" ? "Copied" : "Copy failed"}
+                    </span>
+                  )}
+                </button>
+              </div>
             </div>
 
             {/* Memory search and manual creation */}

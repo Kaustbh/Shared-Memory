@@ -50,6 +50,17 @@ async function ensureSaveToSharedMemoryMenu(): Promise<void> {
   }
 }
 
+async function openDashboardPage(): Promise<void> {
+  const dashboardUrl = browser.runtime.getURL("popup.html");
+  const tabs = await browser.tabs.query({});
+  const existingTab = tabs.find((tab) => tab.id !== undefined && tab.url === dashboardUrl);
+  if (existingTab?.id !== undefined) {
+    await browser.tabs.update(existingTab.id, { active: true });
+    return;
+  }
+  await browser.tabs.create({ url: dashboardUrl, active: true });
+}
+
 browser.runtime.onInstalled.addListener(() => {
   void ensureSaveToSharedMemoryMenu().catch((error) => {
     if (shouldCaptureException(error)) {
@@ -178,6 +189,9 @@ browser.runtime.onMessage.addListener(async (message: MessageRequest): Promise<M
         return { ok: true, result: await createThread(message.title, message.description, message.color), state: await buildState() };
       case "threads/select":
         return { ok: true, state: await selectThread(message.threadId) };
+      case "dashboard/open":
+        await openDashboardPage();
+        return { ok: true };
       case "memory/create":
         return { ok: true, result: await createManualMemory(message.threadId, message.title, message.content), state: await buildState() };
       case "capture/turn":

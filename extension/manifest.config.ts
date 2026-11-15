@@ -57,7 +57,7 @@ export default defineManifest({
     type: "module",
   },
   externally_connectable: externallyConnectable,
-  permissions: ["storage", "tabs", "scripting", "activeTab", "alarms", "identity", "contextMenus"],
+  permissions: ["storage", "tabs", "scripting", "activeTab", "alarms", "identity", "contextMenus", "clipboardWrite"],
   host_permissions: ["https://chatgpt.com/*", "https://chat.openai.com/*", "https://claude.ai/*", "https://gemini.google.com/*"],
   content_scripts: [
     {

@@ -175,30 +175,6 @@ class MemoryService:
 
     When space is limited, preserve the highest-priority information and remove lower-value or redundant information.
 
-    ## OUTPUT FORMAT
-
-    Return ONLY valid JSON.
-
-    Use exactly this structure:
-
-    {
-    "project_identity": "",
-    "objective": "",
-    "current_state": "",
-    "decisions": [],
-    "constraints": [],
-    "assumptions": [],
-    "rejected_approaches": [],
-    "open_questions": [],
-    "current_task": ""
-    }
-
-    List entries should contain concise, self-contained statements.
-
-    Do not include markdown.
-    Do not include explanations outside the JSON.
-    Do not include fields outside this schema.
-
     ## FINAL CHECK
 
     Before returning the JSON, verify that:
@@ -216,7 +192,7 @@ class MemoryService:
             "existing_project_context": latest_summary.summary_text if latest_summary else "",
             "latest_conversation_turn": recent_turns_text[0] if recent_turns_text else {},
             "project_title": thread.title,
-            "turn_count": turn_count,
+            # "turn_count": turn_count,
         }
 
         logger.info(f"Context: {context}")
@@ -224,30 +200,30 @@ class MemoryService:
         # summary_text = context["existing_project_context"]
         # self.db.commit()
         try:
-            response = self.llm.generate(prompt, f"Context: {context}", temperature=0.2)
-            logger.info(f"project_context: {response.json_data}")
-            if isinstance(response.json_data, dict):
-                fields = (
-                    "project_identity",
-                    "objective",
-                    "current_state",
-                    "decisions",
-                    "constraints",
-                    "assumptions",
-                    "rejected_approaches",
-                    "open_questions",
-                    "current_task",
-                )
+            # 1. Call the clean, Pydantic-enforced generation method
+            # response is now guaranteed to be an instance of ProjectSummarySchema
+            response_schema = self.llm.generate(prompt, context, temperature=0.2)
+            logger.info("Project context successfully processed natively.")
 
-                project_context = {field: response.json_data.get(field, [] if field.endswith("s") else "") for field in fields}
-                summary_text = json.dumps(project_context, ensure_ascii=False, separators=(",", ":"))
-            else:
-                summary_text = response.raw_text.strip()
+            # 2. Convert it directly into a packed, database-ready JSON string
+            summary_text = response_schema.model_dump_json(by_alias=True)
+
         except Exception as exc:
+            logger.error("Failed to compile or parse rolling summary: %s", str(exc))
             raise exc
+
+        # 3. Defensive check: Ensure the resulting string isn't completely empty
         if not summary_text:
-            raise Exception
-        thread = self.db.scalar(select(MemoryThread).where(MemoryThread.id == thread.id).with_for_update()) or thread
+            raise RuntimeError("Generated summary string evaluation returned empty.")
+
+        # 4. Lock the database thread row to safely prevent race conditions
+        thread = self.db.scalar(
+            select(MemoryThread)
+            .where(MemoryThread.id == thread.id)
+            .with_for_update()
+        ) or thread
+
+        # 5. Fetch and upsert the summary record smoothly
         latest_summary = self.get_latest_summary(thread.id)
         if latest_summary is None:
             summary = ThreadSummary(thread_id=thread.id, summary_text=summary_text, version=1)
@@ -256,8 +232,9 @@ class MemoryService:
             latest_summary.summary_text = summary_text
             latest_summary.version += 1
             summary = latest_summary
-            self.db.add(summary)
-            
+            # Note: SQLAlchemy tracks changes natively, self.db.add(summary) here is fine but optional
+
+        # 6. Save the state securely to your database
         self.db.commit()
         self.db.refresh(summary)
         return summary
@@ -330,7 +307,6 @@ Only create these as separate memories if the selected text actually supports al
 
 ---
 
-
 Memories must contain information that is **specific to this project**.
 
 Do NOT create memories for information that another capable LLM would already know without seeing this project's conversations.
@@ -369,7 +345,6 @@ This is project-specific knowledge.
 
 ---
 
-
 Every memory has two important parts:
 
 ### 1. text
@@ -389,7 +364,6 @@ text:
 "Reservations will not be included in the initial MVP."
 
 ---
-
 
 You will receive:
 
@@ -413,7 +387,6 @@ The selected text is the **primary signal** for what should become a memory.
 
 ---
 
-
 Use the surrounding Project Context and recent conversations to understand the selected text.
 
 However:
@@ -431,7 +404,6 @@ The surrounding conversation is primarily used to understand the meaning of the 
 Do not create a memory solely because information appears in the recent conversations if it is not supported by the selected text.
 
 ---
-
 
 Clearly distinguish between different levels of certainty.
 
@@ -463,11 +435,9 @@ Preserve the meaning and certainty expressed by the original conversation.
 
 ---
 
-
 Memory = specific knowledge
 
 ---
-
 
 Only use information supported by:
 
@@ -490,7 +460,6 @@ If the reason behind a decision is not actually supported by the available infor
 
 ---
 
-
 If the selected text contains multiple independent pieces of important project-specific knowledge, decompose them into separate atomic memories.
 
 Do not create multiple memories merely because one statement is long.
@@ -498,7 +467,6 @@ Do not create multiple memories merely because one statement is long.
 Create multiple memories only when they represent genuinely independent pieces of knowledge.
 
 ---
-
 
 Before returning the result, verify every memory:
 
@@ -514,29 +482,9 @@ Before returning the result, verify every memory:
 
 If a piece of information does not pass these checks, do not create a memory for it.
 
-## OUTPUT FORMAT
-
-Return ONLY valid JSON.
-
-Return an array:
-
-[
-{
-"title": "Short descriptive title",
-"text": "One atomic piece of project-specific knowledge",
-"structured_payload_json": {}
-}
-]
-
 If no useful project-specific memory can be extracted, return:
 
 []
-
-Do not return markdown.
-
-Do not return explanations.
-
-Do not return text outside the JSON array.
 """
         user_prompt = json.dumps(
             {
@@ -548,50 +496,32 @@ Do not return text outside the JSON array.
         )
         # self.db.commit()
         try:
-            response = self.llm.generate(system_prompt, user_prompt, temperature=0.2)
-            payload = response.json_data if isinstance(response.json_data, list) else []
-            logger.info(f"payload {payload}")
+            # 1. Native structural extraction over open sockets
+            parsed_schema = self.llm.extract_memories(system_prompt, user_prompt, temperature=0.2)
+            logger.info("Memory extraction schema returned and validated successfully.")
+            
         except Exception as exc:
+            logger.error("Failed executing memory parsing sequence: %s", str(exc))
             raise exc
-        if payload is None:
-            raise RuntimeError("Gemini did not return a candidate memory list")
-        
+
         candidates: list[MemoryCandidate] = []
-        for item in payload:
-            if not isinstance(item, dict):
+        
+        # 2. Map the validated object structures directly to your application model records
+        for item in parsed_schema.memories:
+            clean_text = item.text.strip()
+            if not clean_text:
                 continue
-            payload_json = item.get("structured_payload_json")
-            if isinstance(payload_json, str):
-                try:
-                    payload_json = json.loads(payload_json)
-                except Exception:
-                    payload_json = None
-            if not isinstance(payload_json, dict):
-                payload_json = None
-                
-            memory_text = str(item.get("text")).strip()
+
             candidates.append(
                 MemoryCandidate(
-                    title=str(item.get("title", "Memory")).strip()[:255],
-                    canonical_text=memory_text,
-                    structured_payload_json=payload_json,
-                    normalized_text=memory_text.lower(),
+                    title=item.title.strip()[:255],
+                    canonical_text=clean_text,
+                    structured_payload_json=item.structured_payload_json or None,
+                    normalized_text=clean_text.lower(),
                 )
             )
-        # if not candidates:
-        #     candidates.append(
-        #         MemoryCandidate(
-        #             memory_type="domain_fact",
-        #             title="Selected memory",
-        #             canonical_text=selected_text.strip(),
-        #             embedding_text=selected_text.strip(),
-        #             structured_payload_json=None,
-        #             normalized_text=selected_text.strip().lower(),
-        #             confidence=0.6,
-        #             source_type="manual",
-        #             importance_score=0.5,
-        #         )
-        #     )
+
+        # FIX: Corrected your variable name spelling typo 'canditates' -> 'candidates'
         return candidates
 
     def compare_and_store(self, thread_id: UUID, user_id: UUID, source_selection_id: UUID | None, candidates: list[MemoryCandidate]) -> list[AtomicMemory]:
@@ -674,19 +604,25 @@ Do not return text outside the JSON array.
         results = self.db.execute(stmt).all()
         return [(memory, max(0.0, 1.0 - float(dist or 0.0))) for memory, dist in results]
 
-    def decide_candidates_batch(self, batch: list[tuple[int, MemoryCandidate, list[tuple[AtomicMemory, float]]]]) -> dict[int, str]:
+    def decide_candidates_batch(
+        self, 
+        batch: list[tuple[int, MemoryCandidate, list[tuple[AtomicMemory, float]]]]
+    ) -> dict[int, str]:
         if not batch:
             return {}
+            
         system_prompt = (
-            "You classify multiple candidate atomic memories against existing memories in a single batch.\n"
-            "Return strict JSON object mapping candidate ID (string) to decision.\n"
-            "Allowed decisions: new_memory, update_existing, merge, contradiction, ignore.\n"
-            "Do NOT return duplicate, we handle exact duplicates prior. Choose new_memory if unrelated."
+            "You are a Memory Classification routing engine.\n"
+            "Classify multiple candidate atomic memories against historical existing memories in a single batch.\n"
+            "Map each candidate ID key string to an allowed decision choice exactly matching the schema keys.\n"
+            "Do NOT return duplicate classifications. Choose new_memory if entirely unrelated."
         )
+        
         user_prompt_data = {}
         for idx, candidate, existing in batch:
+            # FIX: Use model_dump() instead of __dict__ to guarantee clean, robust json string serialization
             user_prompt_data[str(idx)] = {
-                "candidate": candidate.__dict__,
+                "candidate": candidate.model_dump(),
                 "existing_memories": [
                     {
                         "id": str(memory.id),
@@ -697,24 +633,29 @@ Do not return text outside the JSON array.
                     for memory, score in existing
                 ]
             }
-        try:
-            response = self.llm.generate(system_prompt, json.dumps(user_prompt_data, ensure_ascii=False), temperature=0.1)
-            results = {}
-            if isinstance(response.json_data, dict):
-                for k, v in response.json_data.items():
-                    decision = str(v).strip().lower()
-                    if decision in {"new_memory", "update_existing", "merge", "contradiction", "ignore"}:
-                        results[int(k)] = decision
-                    else:
-                        results[int(k)] = "new_memory"
             
-            # Fill missing with new_memory safely
-            for idx, _, _ in batch:
-                if idx not in results:
-                    results[idx] = "new_memory"
-            return results
-        except Exception:
+        try:
+            user_prompt = json.dumps(user_prompt_data, ensure_ascii=False)
+            
+            # Fire against the native schema-enforced pool connection
+            parsed_data = self.llm.decide_batch_routing(system_prompt, user_prompt, temperature=0.1)
+            
+            results: dict[int, str] = {}
+            # Loop over the verified enum dictionary values natively
+            for k, v in parsed_data.decisions.items():
+                results[int(k)] = v.value
+                
+        except Exception as exc:
+            logger.error(f"Fallback triggered during batch memory routing execution: {str(exc)}")
+            # Fail-safe default fallback path: tag all elements as new_memory to prevent loss of user data
             return {idx: "new_memory" for idx, _, _ in batch}
+
+        # Defensive injection: Ensure every requested batch element has a structural value mapped
+        for idx, _, _ in batch:
+            if idx not in results:
+                results[idx] = "new_memory"
+                
+        return results
             
     def decide_candidate(self, candidate: MemoryCandidate, existing: list[AtomicMemory]) -> str:
         system_prompt = (

@@ -20,7 +20,7 @@ export interface SiteAdapter {
   getConversationId(): string | null;
   getLatestSnapshot(): ConversationSnapshot | null;
   getSelectionText(): string;
-  insertText(text: string): Promise<void>;
+  insertText(text: string, target?: HTMLElement | HTMLTextAreaElement): Promise<void>;
 }
 
 function textFromNode(node: Element | null | undefined): string {
@@ -33,6 +33,27 @@ function composerElement(): HTMLElement | HTMLTextAreaElement | null {
     document.querySelector("textarea") ||
     null
   ) as HTMLElement | HTMLTextAreaElement | null;
+}
+
+async function insertIntoComposer(
+  text: string,
+  target?: HTMLElement | HTMLTextAreaElement,
+): Promise<void> {
+  const composer = target?.isConnected ? target : composerElement();
+  if (!composer) {
+    throw new Error("The chat input is not available.");
+  }
+
+  composer.focus();
+  if (composer instanceof HTMLTextAreaElement) {
+    composer.value = `${composer.value}${text}`;
+    composer.dispatchEvent(new Event("input", { bubbles: true }));
+    return;
+  }
+
+  if (!document.execCommand("insertText", false, text)) {
+    throw new Error("Unable to insert text into the chat input.");
+  }
 }
 
 export function createAdapter(): SiteAdapter {
@@ -60,13 +81,16 @@ function createChatGPTAdapter(): SiteAdapter {
       return window.location.pathname || null;
     },
     getLatestSnapshot() {
-      const prompts = Array.from(document.querySelectorAll('[data-message-author-role="user"]'));
-      const replies = Array.from(document.querySelectorAll('[data-message-author-role="assistant"]'));
+      const prompts = Array.from(document.querySelectorAll('[data-user-message-bubble="true"]'));
+      const replies = Array.from(document.querySelectorAll('[data-markdown-text-style="assistant-message"]'));
       const prompt = prompts.at(-1);
       const reply = replies.at(-1);
       if (!prompt || !reply) {
         return null;
       }
+
+      console.log("User prompts:", prompts);
+      console.log("Assistant replies:", replies);
       const promptText = textFromNode(prompt);
       const replyText = textFromNode(reply);
       if (!promptText || !replyText) {
@@ -87,16 +111,8 @@ function createChatGPTAdapter(): SiteAdapter {
     getSelectionText() {
       return window.getSelection()?.toString().trim() ?? "";
     },
-    async insertText(text: string) {
-      const composer = composerElement();
-      if (!composer) return;
-      if (composer instanceof HTMLTextAreaElement) {
-        composer.value = `${composer.value}${text}`;
-        composer.dispatchEvent(new Event("input", { bubbles: true }));
-        return;
-      }
-      composer.focus();
-      document.execCommand("insertText", false, text);
+    async insertText(text: string, target?: HTMLElement | HTMLTextAreaElement) {
+      await insertIntoComposer(text, target);
     },
   };
 }
@@ -204,16 +220,8 @@ function createClaudeAdapter(): SiteAdapter {
     getSelectionText() {
       return window.getSelection()?.toString().trim() ?? "";
     },
-    async insertText(text: string) {
-      const composer = composerElement();
-      if (!composer) return;
-      if (composer instanceof HTMLTextAreaElement) {
-        composer.value = `${composer.value}${text}`;
-        composer.dispatchEvent(new Event("input", { bubbles: true }));
-        return;
-      }
-      composer.focus();
-      document.execCommand("insertText", false, text);
+    async insertText(text: string, target?: HTMLElement | HTMLTextAreaElement) {
+      await insertIntoComposer(text, target);
     },
   };
 }
@@ -272,16 +280,8 @@ function createGeminiAdapter(): SiteAdapter {
     getSelectionText() {
       return window.getSelection()?.toString().trim() ?? "";
     },
-    async insertText(text: string) {
-      const composer = composerElement();
-      if (!composer) return;
-      if (composer instanceof HTMLTextAreaElement) {
-        composer.value = `${composer.value}${text}`;
-        composer.dispatchEvent(new Event("input", { bubbles: true }));
-        return;
-      }
-      composer.focus();
-      document.execCommand("insertText", false, text);
+    async insertText(text: string, target?: HTMLElement | HTMLTextAreaElement) {
+      await insertIntoComposer(text, target);
     },
   };
 }
@@ -302,16 +302,8 @@ function createFallbackAdapter(): SiteAdapter {
     getSelectionText() {
       return window.getSelection()?.toString().trim() ?? "";
     },
-    async insertText(text: string) {
-      const composer = composerElement();
-      if (!composer) return;
-      if (composer instanceof HTMLTextAreaElement) {
-        composer.value = `${composer.value}${text}`;
-        composer.dispatchEvent(new Event("input", { bubbles: true }));
-        return;
-      }
-      composer.focus();
-      document.execCommand("insertText", false, text);
+    async insertText(text: string, target?: HTMLElement | HTMLTextAreaElement) {
+      await insertIntoComposer(text, target);
     },
   };
 }
