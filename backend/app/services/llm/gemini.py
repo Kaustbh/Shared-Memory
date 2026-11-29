@@ -34,10 +34,6 @@ class ProjectSummarySchema(BaseModel):
 class MemoryItem(BaseModel):
     title: str = Field(description="Short descriptive title of the memory.")
     text: str = Field(description="One atomic piece of project-specific knowledge.")
-    structured_payload_json: Dict[str, Any] = Field(
-        default_factory=dict, 
-        description="Optional structured metadata context as a key-value dictionary mapping."
-    )
 
 class MemoryExtractorSchema(BaseModel):
     memories: List[MemoryItem] = Field(default_factory=list, description="Array of extracted atomic memories.")
@@ -49,10 +45,15 @@ class DecisionType(str, Enum):
     CONTRADICTION = "contradiction"
     IGNORE = "ignore"
 
-# Enforces a clean, mapped schema dictionary layout natively at the SDK layer
+class BatchDecisionItem(BaseModel):
+    candidate_index: int = Field(ge=0, description="The numeric candidate index supplied in the input batch.")
+    decision: DecisionType = Field(description="The routing decision for this candidate.")
+
+
 class BatchDecisionSchema(BaseModel):
-    decisions: Dict[str, DecisionType] = Field(
-        description="A dictionary mapping the candidate ID string to its classified decision."
+    decisions: List[BatchDecisionItem] = Field(
+        default_factory=list,
+        description="One routing decision for each candidate in the input batch.",
     )
 
 @dataclass

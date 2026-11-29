@@ -516,7 +516,7 @@ If no useful project-specific memory can be extracted, return:
                 MemoryCandidate(
                     title=item.title.strip()[:255],
                     canonical_text=clean_text,
-                    structured_payload_json=item.structured_payload_json or None,
+                    structured_payload_json=None,
                     normalized_text=clean_text.lower(),
                 )
             )
@@ -614,8 +614,8 @@ If no useful project-specific memory can be extracted, return:
         system_prompt = (
             "You are a Memory Classification routing engine.\n"
             "Classify multiple candidate atomic memories against historical existing memories in a single batch.\n"
-            "Map each candidate ID key string to an allowed decision choice exactly matching the schema keys.\n"
-            "Do NOT return duplicate classifications. Choose new_memory if entirely unrelated."
+            "Return one decision object for each supplied candidate_index.\n"
+            "Do NOT return duplicate candidate_index values. Choose new_memory if entirely unrelated."
         )
         
         user_prompt_data = {}
@@ -641,9 +641,15 @@ If no useful project-specific memory can be extracted, return:
             parsed_data = self.llm.decide_batch_routing(system_prompt, user_prompt, temperature=0.1)
             
             results: dict[int, str] = {}
-            # Loop over the verified enum dictionary values natively
-            for k, v in parsed_data.decisions.items():
-                results[int(k)] = v.value
+            requested_indexes = {idx for idx, _, _ in batch}
+            for item in parsed_data.decisions:
+                if item.candidate_index not in requested_indexes:
+                    logger.warning("Ignoring batch decision for an unknown candidate index")
+                    continue
+                if item.candidate_index in results:
+                    logger.warning("Ignoring duplicate batch decision for a candidate index")
+                    continue
+                results[item.candidate_index] = item.decision.value
                 
         except Exception as exc:
             logger.error(f"Fallback triggered during batch memory routing execution: {str(exc)}")
@@ -777,7 +783,7 @@ If no useful project-specific memory can be extracted, return:
         candidate = MemoryCandidate(
             title=title,
             canonical_text=content,
-            structured_payload_json={"source": "manual"},
+            structured_payload_json=None,
             normalized_text=normalized_text,
         )
         memory = AtomicMemory(
