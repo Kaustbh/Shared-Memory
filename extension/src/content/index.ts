@@ -3,6 +3,8 @@ import { sha256Hex } from "../shared/hash";
 import { getActiveThreadId, getCaptureEnabled, getThreadContextCache, getThreads, setCaptureEnabled } from "../shared/storage";
 import type { ConversationSnapshot, SiteAdapter } from "./adapters";
 import { createAdapter } from "./adapters";
+import { ClaudeCaptureEngine, type ClaudeCapturePayload } from "./claude-capture";
+import { ChatGPTCaptureEngine, type ChatGPTCapturePayload } from "./chatgpt-capture";
 
 const adapter: SiteAdapter = createAdapter();
 let lastSnapshotKey = "";
@@ -16,6 +18,7 @@ let authStateCheckedAt = 0;
 let authStateRequest: Promise<boolean> | null = null;
 let contextInvalidated = false;
 const AUTH_STATE_REFRESH_INTERVAL_MS = 30_000;
+const CAPTURE_ENABLED_STORAGE_KEY = "shared-memory-auto-capture-enabled";
 
 const notificationHostId = "shared-memory-capture-notification";
 let notificationHost: HTMLDivElement | null = null;
@@ -27,9 +30,27 @@ let notificationInteractionPending = false;
 let pageScrollListenerBound = false;
 let notificationGeneration = 0;
 
+const chatGPTCapture = adapter.site === "chatgpt"
+  ? new ChatGPTCaptureEngine({
+      isAuthenticated: () => isAuthenticated && !contextInvalidated,
+      isAutoCaptureEnabled: () => isCapturingEnabled,
+      submit: captureChatGPTTurn,
+    })
+  : null;
+
+const claudeCapture = adapter.site === "claude"
+  ? new ClaudeCaptureEngine({
+      isAuthenticated: () => isAuthenticated && !contextInvalidated,
+      isAutoCaptureEnabled: () => isCapturingEnabled,
+      submit: captureClaudeTurn,
+    })
+  : null;
+
 async function syncCaptureStateFromStorage(): Promise<boolean> {
   isCapturingEnabled = await getCaptureEnabled();
   captureStateLoaded = true;
+  chatGPTCapture?.setAutoCaptureEnabled(isCapturingEnabled);
+  claudeCapture?.setAutoCaptureEnabled(isCapturingEnabled);
   return isCapturingEnabled;
 }
 
@@ -70,6 +91,13 @@ function handleExtensionStorageChange(
   if (areaName !== "local") {
     return;
   }
+  const captureChange = changes[CAPTURE_ENABLED_STORAGE_KEY];
+  if (captureChange) {
+    isCapturingEnabled = captureChange.newValue === true;
+    chatGPTCapture?.setAutoCaptureEnabled(isCapturingEnabled);
+    claudeCapture?.setAutoCaptureEnabled(isCapturingEnabled);
+  }
+
   const sessionKey = Object.keys(changes).find((key) => key.startsWith("sb-") && key.endsWith("-auth-token"));
   if (!sessionKey) {
     return;
@@ -492,6 +520,9 @@ async function safeSendMessage(message: object): Promise<any> {
 }
 
 window.addEventListener("keydown", (e) => {
+  if (adapter.site === "chatgpt" || adapter.site === "claude") {
+    return;
+  }
   if (e.key === "Enter" && !e.shiftKey) {
     const target = e.target as Element;
     if (target.tagName === "TEXTAREA" || target.hasAttribute("contenteditable")) {
@@ -501,6 +532,9 @@ window.addEventListener("keydown", (e) => {
 }, { capture: true });
 
 window.addEventListener("mousedown", (e) => {
+  if (adapter.site === "chatgpt" || adapter.site === "claude") {
+    return;
+  }
   const target = e.target as Element;
   const isSendAction =
     target.closest('[data-testid="send-button"]') ||
@@ -553,6 +587,56 @@ async function captureSnapshot(snapshot: ConversationSnapshot): Promise<void> {
   }
 }
 
+async function captureChatGPTTurn(payload: ChatGPTCapturePayload): Promise<boolean> {
+  const activeThreadId = await getActiveThreadId();
+  if (!activeThreadId) {
+    return false;
+  }
+
+  const response = await safeSendMessage({
+    type: "capture/turn",
+    payload: {
+      thread_id: activeThreadId,
+      source_site: "chatgpt",
+      source_url: payload.sourceUrl,
+      prompt_text: payload.promptText,
+      reply_text: payload.replyText,
+      prompt_hash: payload.promptHash,
+      reply_hash: payload.replyHash,
+      capture_method: "chatgpt_generation_lifecycle",
+      is_partial: false,
+      captured_at: payload.capturedAt,
+      response_completed_at: payload.capturedAt,
+    },
+  });
+  return response?.ok === true;
+}
+
+async function captureClaudeTurn(payload: ClaudeCapturePayload): Promise<boolean> {
+  const activeThreadId = await getActiveThreadId();
+  if (!activeThreadId) {
+    return false;
+  }
+
+  const response = await safeSendMessage({
+    type: "capture/turn",
+    payload: {
+      thread_id: activeThreadId,
+      source_site: "claude",
+      source_url: payload.sourceUrl,
+      prompt_text: payload.promptText,
+      reply_text: payload.replyText,
+      prompt_hash: payload.promptHash,
+      reply_hash: payload.replyHash,
+      capture_method: "claude_generation_lifecycle",
+      is_partial: false,
+      captured_at: payload.capturedAt,
+      response_completed_at: payload.capturedAt,
+    },
+  });
+  return response?.ok === true;
+}
+
 async function getActiveThreadId(): Promise<string | null> {
   const response = await safeSendMessage({ type: "state/get" });
   if (response?.ok && response.state) {
@@ -564,7 +648,7 @@ async function getActiveThreadId(): Promise<string | null> {
 function scan(): void {
   // Stop processing entirely if the extension was reloaded
   if (contextInvalidated) return;
-  if (!captureStateLoaded || !isAuthenticated) return;
+  if ((adapter.site === "chatgpt" || adapter.site === "claude") || !captureStateLoaded || !isAuthenticated) return;
 
   const snapshot = adapter.getLatestSnapshot();
   if (!snapshot) {
@@ -583,9 +667,11 @@ function scan(): void {
 }
 
 function observePage(): void {
-  const observer = new MutationObserver(() => scan());
-  observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
-  window.addEventListener("focus", () => scan());
+  if (adapter.site !== "chatgpt" && adapter.site !== "claude") {
+    const observer = new MutationObserver(() => scan());
+    observer.observe(document.documentElement, { childList: true, subtree: true, characterData: true });
+    window.addEventListener("focus", () => scan());
+  }
   window.addEventListener("focus", handleComposerFocus, { capture: true });
   window.addEventListener("blur", handleComposerBlur, { capture: true });
   document.addEventListener("mousedown", handleGlobalMouseDown, { capture: true });
@@ -602,7 +688,17 @@ function observePage(): void {
     }
     lastSelectionKey = selectionKey;
   });
-  void Promise.all([syncAuthenticationState(), syncCaptureStateFromStorage()]).then(() => scan());
+  void Promise.all([syncAuthenticationState(), syncCaptureStateFromStorage()]).then(() => {
+    if (chatGPTCapture) {
+      chatGPTCapture.start();
+      return;
+    }
+    if (claudeCapture) {
+      claudeCapture.start();
+      return;
+    }
+    scan();
+  });
 }
 
 browser.runtime.onMessage.addListener(async (message: { type: string; text?: string }) => {
@@ -630,11 +726,15 @@ browser.runtime.onMessage.addListener(async (message: { type: string; text?: str
     }
     isCapturingEnabled = !(await getCaptureEnabled());
     await setCaptureEnabled(isCapturingEnabled);
+    chatGPTCapture?.setAutoCaptureEnabled(isCapturingEnabled);
+    claudeCapture?.setAutoCaptureEnabled(isCapturingEnabled);
     return { ok: true, enabled: isCapturingEnabled };
   }
   if (message.type === "capture/disable") {
     isCapturingEnabled = false;
     await setCaptureEnabled(false);
+    chatGPTCapture?.setAutoCaptureEnabled(false);
+    claudeCapture?.setAutoCaptureEnabled(false);
     return { ok: true, enabled: isCapturingEnabled };
   }
   return { ok: false, error: "Unsupported content-script message" };
